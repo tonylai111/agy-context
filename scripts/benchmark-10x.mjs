@@ -18,6 +18,8 @@ function testUiAndZeroCjk() {
   const m = html.match(/<script>([\s\S]*?)<\/script>/)
   assert.ok(m, 'ui/app.html must contain inline <script>')
   new Function(m[1]) // syntax check
+  assert.ok(m[1].includes('RPC timeout'), 'ui/app.html must enforce RPC timeout to prevent infinite loading')
+  assert.ok(m[1].includes('res?.isError'), 'ui/app.html must surface MCP tool isError responses')
 
   const files = [
     'ui/app.html',

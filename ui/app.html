@@ -189,15 +189,25 @@ function applyHostContext(ctx) {
 }
 
 function post(msg) { window.parent.postMessage(msg, '*') }
-function rpc(method, params) {
+function rpc(method, params, timeoutMs = 10000) {
   const id = rpcId++
   return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject })
+    const timer = setTimeout(() => {
+      if (pending.delete(id)) reject(new Error(`RPC timeout (${method}) — click Refresh or reopen Context Inspector`))
+    }, timeoutMs)
+    pending.set(id, {
+      resolve: (v) => { clearTimeout(timer); resolve(v) },
+      reject: (e) => { clearTimeout(timer); reject(e) },
+    })
     post({ jsonrpc: '2.0', id, method, params })
   })
 }
 async function callTool(name, args = {}) {
   const res = await rpc('tools/call', { name, arguments: args })
+  if (res?.isError) {
+    const msg = res?.content?.[0]?.text || `Tool ${name} returned an error`
+    throw new Error(msg)
+  }
   return res?.structuredContent || res
 }
 function notifySize() {
@@ -523,10 +533,13 @@ async function loadSession(sid) {
 async function loadOverview() {
   try {
     const res = await callTool('context_overview', { limit: 40 })
-    S.overview = res?.overview || null
+    if (!res?.overview) throw new Error('Empty overview response — click Refresh or reopen the panel')
+    S.overview = res.overview
     if (S.overview?.sessions?.length) { S.sessions = S.overview.sessions; syncSessionSelect() }
     render()
-  } catch (e) { appEl.innerHTML = `<div class="empty">Failed to load overview: ${esc(e.message)}</div>` }
+  } catch (e) {
+    appEl.innerHTML = `<div class="empty">Failed to load overview: ${esc(e.message)}<div style="margin-top:8px"><button class="btn" data-retry-ov="1">Retry</button></div></div>`
+  }
 }
 
 async function refreshCurrent() {
@@ -559,8 +572,9 @@ $('copyBtn').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(txt); $('copyBtn').textContent = 'Copied'; setTimeout(() => ($('copyBtn').textContent = 'Copy Summary'), 1200) } catch {}
 })
 appEl.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-comp],[data-tl],[data-turn],[data-ltab],[data-sfilt],[data-step],[data-open-sid],[data-copy-compact]')
+  const el = e.target.closest('[data-comp],[data-tl],[data-turn],[data-ltab],[data-sfilt],[data-step],[data-open-sid],[data-copy-compact],[data-retry-ov]')
   if (!el) return
+  if (el.dataset.retryOv) { S.overview = null; render(); return loadOverview() }
   if (el.dataset.copyCompact) {
     navigator.clipboard?.writeText('/compact').then(() => {
       el.textContent = 'Copied /compact'
@@ -583,7 +597,7 @@ appEl.addEventListener('input', (e) => {
 async function boot() {
   try {
     const init = await rpc('ui/initialize', {
-      appInfo: { name: 'agy-context-inspector', version: '0.2.0' },
+      appInfo: { name: 'agy-context-inspector', version: '0.3.0' },
       appCapabilities: {},
       protocolVersion: '2026-01-26',
     })
