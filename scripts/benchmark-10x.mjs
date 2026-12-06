@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { evaluateGuard } from '../hooks/context-guard.mjs'
 import { evaluateReadGuard } from '../hooks/read-guard.mjs'
 import { searchSessionHistory } from '../server/history-search.mjs'
-import { inspectSession } from '../server/parser.mjs'
+import { inspectSession, getOverview } from '../server/parser.mjs'
 import { handleMessage } from '../server/mcp-server.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -140,7 +140,29 @@ function testParserAndHistoryRecall() {
     process.env.ANTIGRAVITY_BRAIN_DIRS = dir
 
     const session = inspectSession(convId)
+    const overview = getOverview(10)
     assert.ok(session, 'inspectSession should parse fixture')
+    assert.ok(overview.sessions.length >= 1, 'getOverview should return fixture session')
+
+    // Execute real UI renderSessionView() and renderOverviewView() to catch ReferenceError bugs
+    const html = readFileSync(join(ROOT, 'ui', 'app.html'), 'utf8')
+    const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/\nboot\(\)\s*\n?$/, '\n')
+    const noopEl = () => ({ innerHTML: '', value: '', addEventListener() {}, querySelectorAll: () => [], classList: { toggle() {} }, style: { setProperty() {} } })
+    const renderCheck = new Function(
+      'window', 'document', 'navigator', 'requestAnimationFrame', 'sessionData', 'overviewData',
+      `${scriptBody}\nS.session = sessionData; S.overview = overviewData;\nreturn { sHtml: renderSessionView(), oHtml: renderOverviewView() };`
+    )
+    const rendered = renderCheck(
+      { parent: { postMessage() {} }, addEventListener() {} },
+      { getElementById: noopEl, documentElement: { dataset: {}, style: { setProperty() {} }, scrollHeight: 500 }, hidden: false },
+      { clipboard: { writeText: async () => {} } },
+      () => {},
+      session,
+      overview
+    )
+    assert.ok(rendered.sHtml.includes('Context Composition'), 'renderSessionView must render cleanly')
+    assert.ok(rendered.oHtml.includes('Cross-Session Overview'), 'renderOverviewView must render cleanly')
+    assert.equal(rendered.oHtml.includes('Copy /compact'), false, 'renderOverviewView must not contain session healthBanner')
     const sumBreakdown = Object.values(session.breakdown).reduce((a, b) => a + b, 0)
     assert.equal(sumBreakdown, session.summary.latestTotalInput, 'breakdown conservation invariant')
     for (const tr of session.timeline) {

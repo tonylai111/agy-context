@@ -455,28 +455,7 @@ function renderOverviewView() {
     </div>`
   }).join('') : '<div class="empty">No matching sessions</div>'
 
-  const health = d.health || { band: 'healthy', headline: 'Healthy context', detail: '', mediaTurns: 0, duplicateReads: 0, highWaterSharePct: 0 }
-  const ce = d.compactionEconomics || { count: 0, events: [], estSavedTokens: 0, estSavedUsd: 0 }
-  const ca = d.cacheAttribution || {}
-  const attrPills = [
-    ca.ttlIdle?.count ? `<span class="pill warn">TTL Idle ×${ca.ttlIdle.count} (${fmt(ca.ttlIdle.uncachedTokens)})</span>` : '',
-    ca.modelSwitch?.count ? `<span class="pill warn">Model Switch ×${ca.modelSwitch.count}</span>` : '',
-    ca.structuralSpike?.count ? `<span class="pill err">Prefix/Media Spike ×${ca.structuralSpike.count} (${fmt(ca.structuralSpike.uncachedTokens)})</span>` : '',
-    ce.count ? `<span class="pill ok">✂ Compact Saved ~${fmt(ce.estSavedTokens)} (${usd(ce.estSavedUsd)})</span>` : '',
-    health.duplicateReads ? `<span class="pill">Dup Reads ×${health.duplicateReads}</span>` : '',
-    health.mediaTurns ? `<span class="pill">Media Turns ×${health.mediaTurns}</span>` : '',
-  ].filter(Boolean).join('')
-  const healthBanner = `<section class="banner ${esc(health.band)}">
-    <div class="banner-main">
-      <div class="banner-title">${esc(health.headline)}</div>
-      <div class="banner-sub">${esc(health.detail)}</div>
-      ${attrPills ? `<div class="filters" style="margin-top:4px">${attrPills}</div>` : ''}
-    </div>
-    ${health.band !== 'healthy' ? '<button class="btn" data-copy-compact="1">Copy /compact</button>' : ''}
-  </section>`
-
   return `
-    ${healthBanner}
     <section class="card">
       <div class="head"><div class="title">Cross-Session Overview</div><span class="sub">Last ${t.sessionCount || 0} sessions scanned</span></div>
       <div class="kpis">
