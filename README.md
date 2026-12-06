@@ -1,81 +1,120 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="Context Inspector Logo" width="88" height="88" />
+  <img src="assets/logo.svg" alt="Context Inspector Logo" width="84" height="84" />
 </p>
 
-<h1 align="center">Context Inspector (<code>agy-context</code>)</h1>
+<h1 align="center">agy-context</h1>
 
 <p align="center">
-  <strong>Visual context window, Prompt Cache, and token telemetry dashboard for Google Antigravity.</strong>
+  <a href="https://github.com/tonylai111/agy-context/stargazers"><img src="https://img.shields.io/github/stars/tonylai111/agy-context?style=social" alt="GitHub stars" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg" alt="Node.js >= 18" />
+  <img src="https://img.shields.io/badge/dependencies-0-success.svg" alt="Zero Dependencies" />
 </p>
 
----
+<p align="center">
+  <strong>Visual context window, Prompt Cache, and token telemetry dashboard for <a href="https://antigravity.google/">Google Antigravity</a>.</strong>
+</p>
 
-## What It Does
-
-Long coding sessions degrade silently when the context window bloats or Prompt Cache hits drop. **Context Inspector** gives you an interactive visual dashboard right inside Antigravity—inspired by DeepSeek Harness (`dsh-context`)—to see **what is filling your context window, when Prompt Cache breaks, and which tool outputs cost the most tokens**.
-
-- **Zero dependencies & 100% local**: Pure Node.js built-ins + a self-contained HTML MCP App. Reads local session transcripts in read-only mode with zero network requests.
-- **Exact token & cache accounting**: Computes true window occupancy (`input_tokens + cache_read_tokens`) and Prompt Cache hit rate (`cache_read_tokens / total_input`) directly from Antigravity's `PLANNER_RESPONSE` logs.
+![Session Context Overview](docs/session-context.png)
 
 ---
 
-## Features
+## Why `agy-context`?
 
-### 1. Session Context View
-- **4 Core KPIs**: Context Window Occupancy (`used / limit`), Prompt Cache Hit Rate (latest & cumulative average), Model Turns / Steps, and Total Output Tokens.
-- **6-Color Context Composition Bar**: Toggle between **Current Context** and **Context Limit** (showing remaining free window) across Base Prompt & Tools, Tool Results, Assistant, System / Hooks, User Messages, and Free Window.
-- **Interactive Turn-by-Turn Evolution (SVG)**:
-  - Switch between **Cache View** (Cache Read vs. Uncached Input) and **Composition View** (per-turn stacked breakdown).
-  - Automatic `✂` **Compaction** and `⚠` **Cache Drop** markers, plus a `/compact` hint when context exceeds 150k tokens.
-  - Click any bar to inspect exact token numbers and tool calls for that turn.
-- **Bottom Inspector Tabs**:
-  - **Top Tool Outputs**: Top 12 largest tool responses ranked by estimated token footprint.
-  - **Event Stream**: Recent 80 steps filterable by `user / system / assistant / tools`, clickable to expand full previews.
+Long agentic coding sessions fail silently. One oversized `run_command` log or an unnoticed Prompt Cache break can quietly double your latency, burn through your context window, and trigger lossy auto-compaction—while the chat UI looks completely normal.
 
-### 2. Cross-Session Overview Dashboard
-- **Global KPIs**: Total sessions scanned, total model turns, weighted cache hit rate, and one-click jump to your heaviest session.
-- **7-Day Context & Cache Trend**: Daily context volume vs. cache read chart.
-- **Searchable Session Cards**: Filter recent sessions by title, model, or session ID and click any card to drill into its Session Context view.
+**`agy-context` turns Antigravity's local session transcripts into an interactive X-ray**, so you always know **what is inside your context window, why a session slowed down, and when to `/compact`**.
+
+| The Pain Point | How `agy-context` Solves It | What You Gain |
+| --- | --- | --- |
+| **"Why did responses suddenly get slow and expensive?"** | Computes true **Prompt Cache hit rate** (`cache_read / total_input`) on every turn and flags **`⚠ Cache Drop`** cliffs automatically. | Catch cache invalidations the exact turn they happen instead of wondering why TTFT spiked 5×. |
+| **"What is eating 150k+ tokens of my window?"** | Renders a **6-color Context Composition bar** plus a **Top Tool Outputs** leaderboard ranked by estimated token footprint. | Pinpoint the exact `read_file` or `run_command` output bloating your context in 2 seconds. |
+| **"Did Antigravity silently compact my history?"** | Detects sudden context drops on the **Turn-by-Turn Evolution** chart with **`✂ Compacted`** markers and warns when you cross 150k tokens. | Stay ahead of auto-compaction—run `/compact` on your own terms before quality degrades. |
+| **"Which of my recent sessions are heaviest?"** | Aggregates recent local sessions into a **Cross-Session Overview Dashboard** with 7-day trends and searchable session cards. | Audit multi-day context habits and jump straight into any heavy session with one click. |
+| **"Will an observability plugin bloat my setup or leak code?"** | Pure **Node.js built-ins + self-contained HTML MCP App**. Zero `npm install`, zero runtime hooks, 100% local read-only file access. | Instant install, zero overhead, and complete privacy—nothing ever leaves your machine. |
 
 ---
 
-## Installation
+## Install in 10 Seconds
 
-### Option 1: Install via Antigravity CLI (Recommended)
+### Option 1: Antigravity CLI (Recommended)
 ```bash
 agy plugin install https://github.com/tonylai111/agy-context
 ```
 
-### Option 2: Manual Local Install
+### Option 2: Manual Local Clone
 ```bash
 git clone https://github.com/tonylai111/agy-context.git ~/.gemini/config/plugins/agy-context
 ```
-Then restart or reload plugins in Antigravity—the plugin is discovered automatically.
 
-**Requirements**: Node.js `>= 18` and Google Antigravity (Desktop App v2.34+ for interactive MCP App panels, or Antigravity CLI).
-
----
-
-## How to Use
-
-Once installed and enabled, open **Context Inspector** in any of three ways:
-
-1. **Right Side Pane**: Click `+` in the auxiliary pane and select **Context Inspector**.
-2. **Left Sidebar**: Open **Context Inspector** from the global navigation bar for a full-width dashboard view.
-3. **In Chat**: Simply ask Antigravity:
-   - *"Open the Context Inspector to check current session token usage and cache hit rate"*
-   - *"Analyze which tool outputs are consuming the most context window in this session"*
-   - *"Check my recent sessions for context compactions or prompt cache drops"*
+No build step, no `npm install`. Requires **Node.js ≥ 18** and Google Antigravity (Desktop App v2.34+ for interactive MCP App panels, or Antigravity CLI).
 
 ---
 
-## How It Works
+## Use It
 
-Context Inspector runs a lightweight local MCP server (`server/mcp-server.mjs`) that reads local Antigravity transcripts from:
+Three surfaces, one live story—what your agent is carrying, how it got there, and which tools cost the most:
+
+| Where | What You Get |
+| --- | --- |
+| **Right Side Pane** (`+` → **Context Inspector**) | Keep live token occupancy, cache hit rate, and top tool outputs docked right next to your chat. |
+| **Left Global Sidebar** (**Context Inspector**) | Full-width dashboard view for deep turn-by-turn inspection and cross-session analytics. |
+| **In Chat** (bundled `context-inspector` skill) | Ask naturally—e.g. *"Open Context Inspector"*, *"Which tool outputs are bloating this session?"*, or *"Check my Prompt Cache hit rate"*. |
+
+---
+
+## 📊 Session Context — Cache View & Top Tool Outputs
+
+Open any session in **Session Context** mode to inspect real-time window pressure and cache efficiency:
+
+![Session Context — Cache View & Top Tool Outputs](docs/session-context.png)
+
+| Card | The Question It Answers |
+| --- | --- |
+| **KPI Band** | *How full is my window right now, and is Prompt Cache actually working?* Shows exact `used / limit` occupancy, latest & cumulative average cache hit rate, turns/steps, and total output tokens—with `✂ Compacted`, `⚠ Cache Drop`, and `Consider /compact` badges in the header. |
+| **Context Composition** | *Where did my tokens go?* Six-color stacked bar across **Base Prompt & Tools**, **Tool Results**, **Assistant**, **System / Hooks**, **User Messages**, and **Free Window**. |
+| **Turn-by-Turn Evolution** | *How did the window grow—and where did it break?* Each bar is one model call (green = Cache Read, blue = Uncached Input). Click any bar to inspect exact token numbers and tool calls for that turn in the detail strip below. |
+| **Top Tool Outputs** | *Which specific tool calls bloated this session?* Ranks the top 12 largest tool responses with proportion bars, step numbers, estimated tokens, character counts, and one-line previews. |
+
+---
+
+## 🔬 Composition View & Filterable Event Stream
+
+Toggle **Context Limit**, **Composition View**, and **Event Stream** to see how much headroom remains and drill into individual steps:
+
+![Session Context — Composition View & Event Stream](docs/session-composition.png)
+
+- **Current Context vs. Context Limit**: Switch between relative share of active tokens and absolute occupancy against the model's full window (including remaining **Free Window**).
+- **Composition View**: See the per-turn stacked breakdown evolve turn by turn, making it immediately obvious when tool outputs overtake conversation history.
+- **Event Stream**: Browse the latest 80 steps, filter by `All / user / system / assistant / tools`, and click any row to expand its full text preview.
+
+---
+
+## 🗂️ Overview Dashboard — Cross-Session Insights
+
+Switch to **Overview Dashboard** in the top bar for a bird's-eye view across your recent Antigravity sessions:
+
+![Overview Dashboard — Cross-Session Insights](docs/overview-dashboard.png)
+
+| Section | The Question It Answers |
+| --- | --- |
+| **Cross-Session KPIs** | *How heavily am I using Antigravity overall?* Total sessions scanned, cumulative model turns, weighted Prompt Cache hit rate, and a clickable **Heaviest Session** card. |
+| **7-Day Context & Cache Trend** | *How have my daily context volume and cache efficiency trended this week?* Compares daily total context against cached reads with session counts above each bar. |
+| **Searchable Session Cards** | *Which session do I want to inspect?* Search by title, model (`claude-sonnet-4`, `gemini-2.5-pro`, `gpt-5`, …), or session ID—click any card to jump straight into its Session Context view. |
+
+---
+
+## How Accounting Works
+
+`agy-context` runs a lightweight, zero-dependency local stdio MCP server (`server/mcp-server.mjs`) that reads local Antigravity transcripts in **read-only** mode from:
+
 ```text
 ~/.gemini/{antigravity,antigravity-cli,antigravity-ide}/brain/<conversation-id>/.system_generated/logs/
 ```
-It prefers `transcript_full.jsonl` when present and falls back to `transcript.jsonl`. No transcripts are ever modified or uploaded.
+
+- **Exact window occupancy**: On `PLANNER_RESPONSE` steps, Antigravity logs uncached new tokens in `input_tokens` and cached tokens in `cache_read_tokens`. True window usage is `totalInput = input_tokens + cache_read_tokens`, and Prompt Cache hit rate is `cache_read_tokens / totalInput`.
+- **Strict breakdown invariant**: Visible step categories are normalized with largest-remainder rounding so `sum(breakdown) === totalInput` holds strictly on every turn and on the final summary.
+- **Zero mutation**: Transcripts are never modified, intercepted, or sent over the network.
 
 ---
 
@@ -86,8 +125,10 @@ agy-context/
 ├── plugin.json                     # Antigravity plugin manifest
 ├── mcp_config.json                 # Local MCP server registration
 ├── README.md                       # Documentation
+├── LICENSE                         # MIT License
 ├── assets/
 │   └── logo.svg                    # Spectral Context Lens icon
+├── docs/                           # Screenshots for README
 ├── skills/
 │   └── context-inspector/
 │       └── SKILL.md                # Auto-trigger skill for chat prompts
@@ -100,6 +141,7 @@ agy-context/
 
 ---
 
-## License
+## Credits & License
 
-MIT
+- Visual design language inspired by [bowenliang123/dsh-context](https://github.com/bowenliang123/dsh-context) for DeepSeek Harness.
+- Released under the [MIT License](LICENSE).
