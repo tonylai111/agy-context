@@ -5,6 +5,10 @@
 <h1 align="center">agy-context</h1>
 
 <p align="center">
+  <strong>English</strong> · <a href="README_zh.md">简体中文</a> · <a href="README_ja.md">日本語</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/tonylai111/agy-context/stargazers"><img src="https://img.shields.io/github/stars/tonylai111/agy-context?style=social" alt="GitHub stars" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg" alt="Node.js >= 18" />
