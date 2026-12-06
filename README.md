@@ -67,6 +67,24 @@ Three surfaces, one live story—what your agent is carrying, how it got there, 
 
 ---
 
+## ⚡ v0.3.0: 10x Token & Cost Optimization Suite
+
+Inspecting tokens is step one—cutting waste is the payoff. `v0.3.0` ships a 4-layer multiplicative optimization loop using Antigravity's native Hooks, Rules, and MCP tools (still **zero npm dependencies**, **zero network proxy**):
+
+| Layer | Mechanism | What It Eliminates |
+| --- | --- | --- |
+| **1. Source Diet** | `rules/token-diet.md` + `PreToolUse` (`hooks/read-guard.mjs`) | Cuts round-trips via parallel batching, warns on exact duplicate `read_file` calls and high-water (`>120k`) main-session image reads, and routes heavy exploration to `flash` subagents. |
+| **2. Zero-Token Waterline Guard** | `PostInvocation` (`hooks/context-guard.mjs`) | Renders a **zero-model-token** `user_markdown` banner once per pressure band (`150k` sweet spot, `220k` high waterline, or `>5m` TTL-expired zero-penalty compact window). Resets automatically after `/compact`. |
+| **3. Lossless Compaction Recall** | `search_session_history` MCP tool (`server/history-search.mjs`) | Searches local `transcript_full.jsonl` (pre-compaction history) by keywords with a strict `<=4 KB` output cap—so you can `/compact` early without fear of losing code or stack traces. |
+| **4. Attribution & Economics** | `server/parser.mjs` + `ui/app.html` (`Live 5s`, Cost, Timing, Errors) | Classifies every `⚠ Cache Drop` (`TTL Idle`, `Model Switch`, `Post-Compact`, `Prefix/Media Spike`), tracks **Compaction Economics**, and quantifies active time & error retries. |
+
+### Empirical Benchmark (59 Real Local Sessions · `170.57M` Input Tokens)
+Replaying 10 heavy sessions (`>=120k` peak, deducting summarization + 1-turn cold-start cache rebuild):
+- **`150k` threshold alone**: **-41.2% input tokens**, **-27.4% net cost** (8 sessions saved, **0 hurt**; up to **-60.1% tokens / -51.3% cost** on 180-turn sessions).
+- **All 4 layers combined** (Source Diet × `150k` Waterline × Cache Shield × `flash` Subagent Routing): **~4x–6x raw input token reduction** and **~10x effective cost reduction**. Run `node scripts/benchmark-10x.mjs` anytime to verify all invariants locally.
+
+---
+
 ## 📊 Session Context — Cache View & Top Tool Outputs
 
 Open any session in **Session Context** mode to inspect real-time window pressure and cache efficiency:

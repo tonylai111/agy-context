@@ -98,6 +98,16 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.45 var(-
   padding: 3px 9px; font-size: 11px; cursor: pointer;
 }
 .chip.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 12px; border-radius: 9px; border: 1px solid var(--bd); background: var(--bg2);
+}
+.banner.mild, .banner.ttl_ready { border-color: rgba(245,158,11,0.45); background: rgba(245,158,11,0.06); }
+.banner.strong { border-color: rgba(239,68,68,0.45); background: rgba(239,68,68,0.06); }
+.banner.healthy { border-color: rgba(16,185,129,0.35); background: rgba(16,185,129,0.05); }
+.banner-main { display: flex; flex-direction: column; gap: 3px; min-width: 200px; flex: 1; }
+.banner-title { font-weight: 700; font-size: 13px; }
+.banner-sub { font-size: 11.5px; color: var(--fg2); }
 .list { display: flex; flex-direction: column; gap: 6px; max-height: 360px; overflow-y: auto; }
 .row {
   background: var(--bg3); border: 1px solid var(--bd); border-radius: 7px; padding: 7px 10px;
@@ -273,6 +283,7 @@ function renderSessionView() {
     <span>Output <b>${fmt(curTurn.outputTokens)}</b></span>
     ${curTurn.compacted ? '<span class="pill warn">✂ Compacted</span>' : ''}
     ${curTurn.cacheDrop ? '<span class="pill err">⚠ Cache Drop</span>' : ''}
+    ${curTurn.cacheMissReason ? `<span class="pill err">Miss: ${esc(curTurn.cacheMissReason)}</span>` : ''}
     ${curTurn.toolCalls?.length ? `<span>Tools: ${esc(curTurn.toolCalls.join(', '))}</span>` : ''}
   </div>` : ''
   const maxTool = Math.max(1, d.topToolOutputs?.[0]?.estTokens || 1)
@@ -313,7 +324,28 @@ function renderSessionView() {
       }).join('') || '<div class="empty">No events in this category</div>'
   }
 
+  const health = d.health || { band: 'healthy', headline: 'Healthy context', detail: '', mediaTurns: 0, duplicateReads: 0, highWaterSharePct: 0 }
+  const ce = d.compactionEconomics || { count: 0, events: [], estSavedTokens: 0, estSavedUsd: 0 }
+  const ca = d.cacheAttribution || {}
+  const attrPills = [
+    ca.ttlIdle?.count ? `<span class="pill warn">TTL Idle ×${ca.ttlIdle.count} (${fmt(ca.ttlIdle.uncachedTokens)})</span>` : '',
+    ca.modelSwitch?.count ? `<span class="pill warn">Model Switch ×${ca.modelSwitch.count}</span>` : '',
+    ca.structuralSpike?.count ? `<span class="pill err">Prefix/Media Spike ×${ca.structuralSpike.count} (${fmt(ca.structuralSpike.uncachedTokens)})</span>` : '',
+    ce.count ? `<span class="pill ok">✂ Compact Saved ~${fmt(ce.estSavedTokens)} (${usd(ce.estSavedUsd)})</span>` : '',
+    health.duplicateReads ? `<span class="pill">Dup Reads ×${health.duplicateReads}</span>` : '',
+    health.mediaTurns ? `<span class="pill">Media Turns ×${health.mediaTurns}</span>` : '',
+  ].filter(Boolean).join('')
+  const healthBanner = `<section class="banner ${esc(health.band)}">
+    <div class="banner-main">
+      <div class="banner-title">${esc(health.headline)}</div>
+      <div class="banner-sub">${esc(health.detail)}</div>
+      ${attrPills ? `<div class="filters" style="margin-top:4px">${attrPills}</div>` : ''}
+    </div>
+    ${health.band !== 'healthy' ? '<button class="btn" data-copy-compact="1">Copy /compact</button>' : ''}
+  </section>`
+
   return `
+    ${healthBanner}
     <section class="card">
       <div class="head">
         <div class="title">${esc(d.title)}</div>
@@ -413,7 +445,28 @@ function renderOverviewView() {
     </div>`
   }).join('') : '<div class="empty">No matching sessions</div>'
 
+  const health = d.health || { band: 'healthy', headline: 'Healthy context', detail: '', mediaTurns: 0, duplicateReads: 0, highWaterSharePct: 0 }
+  const ce = d.compactionEconomics || { count: 0, events: [], estSavedTokens: 0, estSavedUsd: 0 }
+  const ca = d.cacheAttribution || {}
+  const attrPills = [
+    ca.ttlIdle?.count ? `<span class="pill warn">TTL Idle ×${ca.ttlIdle.count} (${fmt(ca.ttlIdle.uncachedTokens)})</span>` : '',
+    ca.modelSwitch?.count ? `<span class="pill warn">Model Switch ×${ca.modelSwitch.count}</span>` : '',
+    ca.structuralSpike?.count ? `<span class="pill err">Prefix/Media Spike ×${ca.structuralSpike.count} (${fmt(ca.structuralSpike.uncachedTokens)})</span>` : '',
+    ce.count ? `<span class="pill ok">✂ Compact Saved ~${fmt(ce.estSavedTokens)} (${usd(ce.estSavedUsd)})</span>` : '',
+    health.duplicateReads ? `<span class="pill">Dup Reads ×${health.duplicateReads}</span>` : '',
+    health.mediaTurns ? `<span class="pill">Media Turns ×${health.mediaTurns}</span>` : '',
+  ].filter(Boolean).join('')
+  const healthBanner = `<section class="banner ${esc(health.band)}">
+    <div class="banner-main">
+      <div class="banner-title">${esc(health.headline)}</div>
+      <div class="banner-sub">${esc(health.detail)}</div>
+      ${attrPills ? `<div class="filters" style="margin-top:4px">${attrPills}</div>` : ''}
+    </div>
+    ${health.band !== 'healthy' ? '<button class="btn" data-copy-compact="1">Copy /compact</button>' : ''}
+  </section>`
+
   return `
+    ${healthBanner}
     <section class="card">
       <div class="head"><div class="title">Cross-Session Overview</div><span class="sub">Last ${t.sessionCount || 0} sessions scanned</span></div>
       <div class="kpis">
@@ -506,8 +559,15 @@ $('copyBtn').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(txt); $('copyBtn').textContent = 'Copied'; setTimeout(() => ($('copyBtn').textContent = 'Copy Summary'), 1200) } catch {}
 })
 appEl.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-comp],[data-tl],[data-turn],[data-ltab],[data-sfilt],[data-step],[data-open-sid]')
+  const el = e.target.closest('[data-comp],[data-tl],[data-turn],[data-ltab],[data-sfilt],[data-step],[data-open-sid],[data-copy-compact]')
   if (!el) return
+  if (el.dataset.copyCompact) {
+    navigator.clipboard?.writeText('/compact').then(() => {
+      el.textContent = 'Copied /compact'
+      setTimeout(() => { el.textContent = 'Copy /compact' }, 1200)
+    }).catch(() => {})
+    return
+  }
   if (el.dataset.comp) { S.compMode = el.dataset.comp; return render() }
   if (el.dataset.tl) { S.tlMode = el.dataset.tl; return render() }
   if (el.dataset.turn != null) { S.selectedTurn = Number(el.dataset.turn); return render() }

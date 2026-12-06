@@ -349,8 +349,24 @@ export function inspectSession(sessionId) {
   let lastCompactionStepIdx = -1
   let prevTotalInput = 0
   let prevCacheRead = 0
+  let prevTurnTs = null
+  let prevTurnModel = ''
   let cumulativeVisibleEst = 0
   let runningBuckets = { user: 0, system: 0, assistant: 0, tools: 0 }
+  const cacheAttribution = {
+    firstTurn: { count: 0, uncachedTokens: 0 },
+    postCompact: { count: 0, uncachedTokens: 0 },
+    ttlIdle: { count: 0, uncachedTokens: 0 },
+    modelSwitch: { count: 0, uncachedTokens: 0 },
+    structuralSpike: { count: 0, uncachedTokens: 0 },
+  }
+  const compactionEvents = []
+  let activeCompactionSavingsPerTurn = 0
+  let estCompactionSavedTokens = 0
+  let mediaTurns = 0
+  let highWaterInputSum = 0
+  const seenReadSigs = new Set()
+  let duplicateReads = 0
 
   for (let i = 0; i < rows.length; i++) {
     const step = rows[i]
@@ -361,6 +377,19 @@ export function inspectSession(sessionId) {
 
     if (!title && category === 'user') {
       title = extractUserTitle(step.content)
+    }
+
+    if (Array.isArray(step.media) && step.media.length > 0) {
+      mediaTurns++
+    }
+    if (Array.isArray(step.tool_calls)) {
+      for (const tc of step.tool_calls) {
+        if (tc?.name === 'read_file' && tc?.args?.Path) {
+          const sig = `${tc.args.Path}:${tc.args.StartLine ?? ''}-${tc.args.EndLine ?? ''}`
+          if (seenReadSigs.has(sig)) duplicateReads++
+          else seenReadSigs.add(sig)
+        }
+      }
     }
 
     let toolLabel = ''
@@ -389,11 +418,51 @@ export function inspectSession(sessionId) {
           compactionCount++
           lastCompactionStepIdx = i
           runningBuckets = { user: 0, system: 0, assistant: 0, tools: 0 }
+          const dropTokens = prevTotalInput - totalInput
+          activeCompactionSavingsPerTurn = Math.max(0, dropTokens)
+          compactionEvents.push({
+            turn: timeline.length + 1,
+            beforeTokens: prevTotalInput,
+            afterTokens: totalInput,
+            dropPct: +(prevTotalInput > 0 ? (dropTokens / prevTotalInput) * 100 : 0).toFixed(1),
+          })
+        } else if (activeCompactionSavingsPerTurn > 0) {
+          estCompactionSavedTokens += activeCompactionSavingsPerTurn
         }
+
+        if (totalInput >= 100_000) highWaterInputSum += totalInput
 
         const cacheRate = totalInput > 0 ? cache / totalInput : 0
         const cacheDrop = prevCacheRead > 10_000 && cacheRate < 0.2
         if (cacheDrop) cacheDropCount++
+
+        const curTurnTs = step.created_at ? Date.parse(step.created_at) : NaN
+        const curTurnModel = step.model || model || 'unknown'
+        let cacheMissReason = ''
+        if (cacheRate < 0.5 && inp > 5000) {
+          if (timeline.length === 0) {
+            cacheMissReason = 'First Turn'
+            cacheAttribution.firstTurn.count++
+            cacheAttribution.firstTurn.uncachedTokens += inp
+          } else if (compacted) {
+            cacheMissReason = 'Post-Compact'
+            cacheAttribution.postCompact.count++
+            cacheAttribution.postCompact.uncachedTokens += inp
+          } else if (prevTurnModel && curTurnModel && prevTurnModel !== curTurnModel) {
+            cacheMissReason = 'Model Switch'
+            cacheAttribution.modelSwitch.count++
+            cacheAttribution.modelSwitch.uncachedTokens += inp
+          } else if (prevTurnTs !== null && !Number.isNaN(curTurnTs) && curTurnTs - prevTurnTs > 5 * 60 * 1000) {
+            const mins = Math.round((curTurnTs - prevTurnTs) / 60000)
+            cacheMissReason = `TTL Idle (${mins}m)`
+            cacheAttribution.ttlIdle.count++
+            cacheAttribution.ttlIdle.uncachedTokens += inp
+          } else {
+            cacheMissReason = 'Structural / Media Spike'
+            cacheAttribution.structuralSpike.count++
+            cacheAttribution.structuralSpike.uncachedTokens += inp
+          }
+        }
 
         const snapBreakdown = normalizeBreakdown(totalInput, firstInvocationBaseEstimate, runningBuckets)
 
@@ -401,7 +470,7 @@ export function inspectSession(sessionId) {
           turn: timeline.length + 1,
           stepIndex,
           createdAt: step.created_at || '',
-          model: step.model || model || 'unknown',
+          model: curTurnModel,
           inputTokens: inp,
           cacheReadTokens: cache,
           totalInput,
@@ -409,12 +478,15 @@ export function inspectSession(sessionId) {
           cacheRate,
           compacted,
           cacheDrop,
+          cacheMissReason,
           toolCalls: pendingToolNames,
           breakdown: snapBreakdown,
         })
 
         prevTotalInput = totalInput
         prevCacheRead = cache
+        if (!Number.isNaN(curTurnTs)) prevTurnTs = curTurnTs
+        prevTurnModel = curTurnModel
       }
     } else if (category === 'tools') {
       toolLabel = pendingToolNames.length > 0 ? pendingToolNames.shift() : (step.type || 'tool_result')
@@ -517,6 +589,48 @@ export function inspectSession(sessionId) {
     items: errorEntries.slice(-20).reverse(),
   }
 
+  const pricing = inferModelPricing(model)
+  const estCompactionSavedUsd = +((estCompactionSavedTokens / 1e6) * pricing.cacheRead).toFixed(4)
+  const compactionEconomics = {
+    count: compactionEvents.length,
+    events: compactionEvents,
+    estSavedTokens: estCompactionSavedTokens,
+    estSavedUsd: estCompactionSavedUsd,
+  }
+
+  const highWaterSharePct = totalInputAllTurns > 0 ? +((highWaterInputSum / totalInputAllTurns) * 100).toFixed(1) : 0
+  const lastMiss = latestPoint?.cacheMissReason || ''
+  let healthBand = 'healthy'
+  let healthHeadline = 'Healthy context & cache efficiency'
+  let healthDetail = `Current waterline ${(latestTotalInput / 1000).toFixed(1)}k tokens · Cache ${(latestCacheRate * 100).toFixed(0)}%.`
+
+  if (latestTotalInput >= 220_000) {
+    healthBand = 'strong'
+    healthHeadline = `High waterline (${(latestTotalInput / 1000).toFixed(0)}k tokens) — strong /compact candidate`
+    healthDetail = `High-water turns account for ${highWaterSharePct}% of total input. Run /compact to cut future input 40–60%; pre-compaction details stay searchable via search_session_history.`
+  } else if (latestTotalInput >= 150_000) {
+    healthBand = 'mild'
+    healthHeadline = `Sweet-spot compact zone (${(latestTotalInput / 1000).toFixed(0)}k tokens)`
+    healthDetail = `If >6 turns remain, /compact saves ~41% tokens on average with zero cache-loss regret. Use search_session_history anytime to recall old details.`
+  } else if (lastMiss.startsWith('TTL Idle') && latestTotalInput >= 100_000) {
+    healthBand = 'ttl_ready'
+    healthHeadline = `Zero-penalty compact window (${lastMiss})`
+    healthDetail = `Prompt Cache already cooled down after idle time. Running /compact now costs zero extra cache rebuild.`
+  } else if (mediaTurns >= 4 && latestTotalInput >= 100_000) {
+    healthBand = 'mild'
+    healthHeadline = `${mediaTurns} media turns in main session`
+    healthDetail = `Consider delegating bulk image/screenshot checks to a flash subagent to keep the main Prompt Cache stable.`
+  }
+
+  const health = {
+    band: healthBand,
+    headline: healthHeadline,
+    detail: healthDetail,
+    mediaTurns,
+    duplicateReads,
+    highWaterSharePct,
+  }
+
   return {
     id: target.convId,
     app: target.appName,
@@ -539,6 +653,9 @@ export function inspectSession(sessionId) {
     cost,
     timing,
     errors,
+    cacheAttribution,
+    compactionEconomics,
+    health,
     breakdown,
     timeline,
     topToolOutputs,

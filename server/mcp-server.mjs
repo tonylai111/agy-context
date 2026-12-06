@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { getOverview, inspectSession, listSessions } from './parser.mjs'
+import { searchSessionHistory } from './history-search.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const APP_URI = 'ui://agy-context/app.html'
@@ -32,6 +33,31 @@ const TOOL_DEFINITIONS = [
           { type: 'aux_pane', title: 'Context Inspector' },
           { type: 'global', title: 'Context Inspector' },
         ],
+      },
+    },
+  },
+  {
+    name: 'search_session_history',
+    title: 'Search Pre-Compaction Session History',
+    description:
+      'Search full local session transcripts (including pre-compaction turns in transcript_full.jsonl) by keywords to recover exact code, errors, or notes after /compact without bloating context.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['query'],
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Space-separated keywords (case-insensitive AND match) to locate in full session history.',
+        },
+        sessionId: {
+          type: 'string',
+          description: 'Optional conversationId; defaults to the most recently active session.',
+        },
+        maxResults: {
+          type: 'number',
+          description: 'Max excerpts to return (1-12, default 6). Total output is capped at <=4 KB.',
+        },
       },
     },
   },
@@ -104,7 +130,7 @@ export function handleMessage(msg) {
       return ok({
         protocolVersion,
         capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: 'agy-context', version: '0.2.0' },
+        serverInfo: { name: 'agy-context', version: '0.3.0' },
       })
     }
     if (method === 'notifications/initialized' || method === 'notifications/cancelled') {
@@ -135,6 +161,28 @@ export function handleMessage(msg) {
         return ok({
           content: [{ type: 'text', text }],
           structuredContent: { sessionId: data.id },
+        })
+      }
+
+      if (name === 'search_session_history') {
+        const res = searchSessionHistory({
+          sessionId: args.sessionId,
+          query: args.query,
+          maxResults: args.maxResults,
+        })
+        if (res.error) {
+          return ok({ content: [{ type: 'text', text: res.error }], isError: true })
+        }
+        const lines = res.matches.map(
+          (m) => `[step ${m.stepIndex ?? '?'} · ${m.type}${m.createdAt ? ' · ' + m.createdAt : ''}] ${m.snippet}`
+        )
+        const summary =
+          res.matches.length > 0
+            ? `Found ${res.totalMatches} match(es) in ${res.source} (showing ${res.returned}):\n` + lines.join('\n')
+            : `No matches for "${res.query}" in ${res.source} (${res.sessionId}).`
+        return ok({
+          content: [{ type: 'text', text: summary }],
+          structuredContent: res,
         })
       }
 

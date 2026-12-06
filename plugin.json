@@ -1,18 +1,18 @@
 {
   "name": "agy-context",
   "displayName": "Context Inspector",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": {
     "name": "tonylai111",
     "url": "https://github.com/tonylai111"
   },
   "homepage": "https://github.com/tonylai111/agy-context",
   "repository": "https://github.com/tonylai111/agy-context",
-  "description": "Inspect Antigravity session context window usage, Prompt Cache hit rate, token composition breakdown, turn-by-turn evolution, and top context-consuming tool outputs.",
+  "description": "Inspect Antigravity context usage, Prompt Cache hit rate & miss attribution, compaction economics, and 10x token-saving hooks with lossless pre-compaction history search.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open the Context Inspector to check current session token usage and cache hit rate",
-    "Analyze which tool outputs are consuming the most context window in this session",
-    "Check my recent sessions for context compactions or prompt cache drops"
+    "Open the Context Inspector to check current session token usage, cost, and cache miss attribution",
+    "Search my pre-compaction session history for a specific error or snippet",
+    "Audit which tool outputs, idle TTL drops, or high-water turns are wasting the most tokens"
   ]
 }

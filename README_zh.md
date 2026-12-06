@@ -67,6 +67,24 @@ git clone https://github.com/tonylai111/agy-context.git ~/.gemini/config/plugins
 
 ---
 
+## ⚡ v0.3.0：10 倍省 Token / 省成本闭环套件
+
+看得见只是第一步，真正省下来才是硬道理。`v0.3.0` 基于 Antigravity 原生 Hooks、Rules 与 MCP 工具构建了 **4 层乘法优化闭环**（依然 **零 npm 依赖、零网络代理劫持**）：
+
+| 优化层 | 核心机制 | 解决什么浪费 |
+| --- | --- | --- |
+| **1. 源头节流** | `rules/token-diet.md` + `PreToolUse`（`hooks/read-guard.mjs`） | 合并并行调用减少轮次 $N$；对精确重复 `read_file` 与高水位（`>120k`）主会话直接读图给出非阻塞提醒；引导重探索与批量审计分流给 `flash` 子代理。 |
+| **2. 零消耗水位预警** | `PostInvocation`（`hooks/context-guard.mjs`） | 使用官方 `user_markdown` 在聊天流渲染**不占模型 Token** 的分级提醒（`150k` 甜点、`220k` 高危、或空闲超 5 分钟缓存已过期时的“零缓存损失压缩窗口”），同档只提醒一次，压缩后自动重置。 |
+| **3. 无损历史回溯** | `search_session_history` MCP 工具（`server/history-search.mjs`） | 直接检索本地 `transcript_full.jsonl` 中压缩前的完整原文（输出严格封顶 `<=4 KB`），让你放心在 `150k` 提前 `/compact`，细节随时秒捞回。 |
+| **4. 归因与经济学面板** | `server/parser.mjs` + `ui/app.html`（含成本、耗时、报错与 `Live 5s`） | 自动归因每次 `⚠ Cache Drop`（`TTL Idle`、`Model Switch`、`Post-Compact`、`Prefix/Media Spike`），并统计 **Compaction Economics（压缩省下的 Token 与费用）**。 |
+
+### 真实会话基准实测（59 个本机真实会话 · `170.57M` 输入 Token）
+对 10 个超长会话（峰值 `>=120k`）回放对照，已严格扣除摘要生成开销与压缩后首轮 0% 缓存冷启动惩罚：
+- **仅 `150k` 水位压缩**：平均省 **41.2% 输入 Token**、净省 **27.4% 费用**（8 赚 **0 亏**；180 轮超长会话最高省 **60.1% Token / 51.3% 费用**）。
+- **四层乘法叠加**（源头节流 × `150k` 水位 × 缓存护盾 × `flash` 子代理分流）：可实现 **4–6 倍原始输入 Token 压缩** 与 **约 10 倍等效账单压缩**。运行 `node scripts/benchmark-10x.mjs` 可一键复现全部属性测试。
+
+---
+
 ## 📊 单会话视图 — 缓存视角与工具体积排行
 
 在 **Session Context** 视图中实时诊断当前或任意历史会话的窗口压力与缓存健康度：

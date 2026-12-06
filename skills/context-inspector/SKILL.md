@@ -1,11 +1,9 @@
 ---
 name: context-inspector
-description: Inspect Antigravity session context window usage, Prompt Cache hit rate, token composition breakdown, turn-by-turn evolution, and top context-consuming tool outputs. Use when the user asks about current context usage, token count, cache hit rate, why a session feels slow or bloated, or wants to open the Context Inspector panel.
+description: Inspect Antigravity session context window usage, Prompt Cache hit rate and miss attribution, token composition breakdown, compaction economics, and search pre-compaction history. Use when the user asks about current context usage, token count, cache hit rate, why a session feels slow or bloated, wants to recover details after /compact, or wants to open the Context Inspector panel.
 ---
 
-# Context Inspector
+# Context Inspector & 10x Token Optimizer
 
-When the user asks to check context usage, token occupancy, Prompt Cache hit rate, or which tool calls consumed the most context:
-
-1. Call the `open_context_inspector` tool from the `agy-context_context` MCP server (pass `sessionId` if the user asks about a specific conversation; otherwise omit it to inspect the most recently active session).
-2. Summarize the key numbers returned by the tool briefly in plain language (current token occupancy, cache hit rate, and whether `/compact` is worth considering). Do not dump raw JSON.
+1. **Inspect live context & diagnostics**: Call `open_context_inspector` from `agy-context_context` (pass `sessionId` if targeting a specific conversation; otherwise omit for the latest active session). Summarize occupancy, cache hit rate, top cache-miss cause, and whether `/compact` is worthwhile.
+2. **Lossless recall after `/compact`**: When exact code, stack traces, file paths, or earlier decisions were folded during `/compact`, call `search_session_history` with targeted space-separated keywords to retrieve compact excerpts directly from local `transcript_full.jsonl` without bloating context.

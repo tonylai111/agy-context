@@ -1,0 +1,25 @@
+{
+  "agy-context-waterline-guard": {
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/context-guard.mjs",
+        "timeout": 5
+      }
+    ]
+  },
+  "agy-context-read-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "read_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/read-guard.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
