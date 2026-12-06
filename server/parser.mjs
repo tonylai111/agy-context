@@ -33,6 +33,33 @@ export function estimateTokens(text) {
   return Math.ceil(cjk * 0.75 + other / 4)
 }
 
+export function inferModelPricing(model) {
+  const m = String(model || '').toLowerCase()
+  if (m.includes('gemini') && m.includes('flash')) return { input: 0.15, cacheRead: 0.0375, output: 0.6, tier: 'Gemini Flash' }
+  if (m.includes('gemini')) return { input: 1.25, cacheRead: 0.3125, output: 10.0, tier: 'Gemini Pro' }
+  if (m.includes('claude') && m.includes('opus')) return { input: 15.0, cacheRead: 1.5, output: 75.0, tier: 'Claude Opus' }
+  if (m.includes('claude') && m.includes('haiku')) return { input: 0.8, cacheRead: 0.08, output: 4.0, tier: 'Claude Haiku' }
+  if (m.includes('claude')) return { input: 3.0, cacheRead: 0.3, output: 15.0, tier: 'Claude Sonnet' }
+  if (m.includes('gpt-5') || m.includes('o3') || m.includes('o4')) return { input: 2.5, cacheRead: 0.625, output: 10.0, tier: 'OpenAI' }
+  if (m.includes('gpt-4')) return { input: 2.5, cacheRead: 1.25, output: 10.0, tier: 'GPT-4' }
+  if (m.includes('deepseek')) return { input: 0.27, cacheRead: 0.07, output: 1.1, tier: 'DeepSeek' }
+  return { input: 2.0, cacheRead: 0.2, output: 10.0, tier: 'Estimated' }
+}
+
+export function computeCost(model, uncachedInput, cacheRead, outputTokens) {
+  const p = inferModelPricing(model)
+  const u = Math.max(0, Number(uncachedInput) || 0)
+  const c = Math.max(0, Number(cacheRead) || 0)
+  const o = Math.max(0, Number(outputTokens) || 0)
+  const estimatedUsd = (u / 1e6) * p.input + (c / 1e6) * p.cacheRead + (o / 1e6) * p.output
+  const savedByCacheUsd = (c / 1e6) * Math.max(0, p.input - p.cacheRead)
+  return {
+    estimatedUsd: +estimatedUsd.toFixed(4),
+    savedByCacheUsd: +savedByCacheUsd.toFixed(4),
+    pricingTier: p.tier,
+  }
+}
+
 export function inferContextLimit(model) {
   const m = String(model || '').toLowerCase()
   if (!m) return 200_000
@@ -82,6 +109,10 @@ function quickPeekSessionMeta(filePath, convId, appName, mtimeMs, sizeBytes) {
   let invocations = 0
   let latestTotalInput = 0
   let latestCacheRead = 0
+  let sumUncached = 0
+  let sumCacheRead = 0
+  let sumOutput = 0
+  let errorCount = 0
   let startedAt = ''
   let updatedAt = ''
 
@@ -106,11 +137,18 @@ function quickPeekSessionMeta(filePath, convId, appName, mtimeMs, sizeBytes) {
     if (!title && e.type === 'USER_INPUT' && e.source === 'USER_EXPLICIT') {
       title = extractUserTitle(e.content)
     }
+    if (e.type === 'ERROR_MESSAGE' || (typeof e.error === 'string' && e.error.trim())) {
+      errorCount++
+    }
     if (e.type === 'PLANNER_RESPONSE') {
       invocations++
       if (e.model) model = e.model
       const inp = Number(e.input_tokens) || 0
       const cache = Number(e.cache_read_tokens) || 0
+      const out = Number(e.output_tokens) || 0
+      sumUncached += inp
+      sumCacheRead += cache
+      sumOutput += out
       if (inp + cache > 0) {
         latestTotalInput = inp + cache
         latestCacheRead = cache
@@ -120,6 +158,7 @@ function quickPeekSessionMeta(filePath, convId, appName, mtimeMs, sizeBytes) {
 
   if (totalSteps === 0) return null
   const cacheRate = latestTotalInput > 0 ? latestCacheRead / latestTotalInput : 0
+  const cost = computeCost(model, sumUncached, sumCacheRead, sumOutput)
 
   return {
     id: convId,
@@ -132,6 +171,9 @@ function quickPeekSessionMeta(filePath, convId, appName, mtimeMs, sizeBytes) {
     latestCacheRead,
     cacheRate,
     contextLimit: inferContextLimit(model),
+    estimatedUsd: cost.estimatedUsd,
+    savedByCacheUsd: cost.savedByCacheUsd,
+    errorCount,
     startedAt,
     updatedAt,
     mtimeMs,
@@ -294,6 +336,12 @@ export function inspectSession(sessionId) {
   const timeline = []
   const toolOutputs = []
   const stepEntries = []
+  const errorEntries = []
+  const stepDurations = []
+  let modelSec = 0
+  let toolSec = 0
+  let otherSec = 0
+  let prevTs = null
 
   // Track pending tool_calls from the last PLANNER_RESPONSE to label subsequent GENERIC tool results
   let pendingToolNames = []
@@ -383,6 +431,39 @@ export function inspectSession(sessionId) {
     cumulativeVisibleEst += estTokens
     runningBuckets[category] += estTokens
 
+    if (step.type === 'ERROR_MESSAGE' || (typeof step.error === 'string' && step.error.trim())) {
+      const errMsg = String(step.error || step.content || 'Unknown error').replace(/\s+/g, ' ').trim()
+      errorEntries.push({
+        stepIndex,
+        type: step.type || 'ERROR',
+        toolName: toolLabel || step.source || 'system',
+        createdAt: step.created_at || '',
+        message: errMsg.length > 180 ? errMsg.slice(0, 180) + '…' : errMsg,
+      })
+    }
+
+    const ts = step.created_at ? Date.parse(step.created_at) : NaN
+    if (!Number.isNaN(ts)) {
+      if (prevTs !== null) {
+        const deltaSec = (ts - prevTs) / 1000
+        if (deltaSec > 0 && deltaSec <= 120) {
+          if (step.type === 'PLANNER_RESPONSE') modelSec += deltaSec
+          else if (category === 'tools') toolSec += deltaSec
+          else otherSec += deltaSec
+          if (deltaSec >= 0.5) {
+            stepDurations.push({
+              stepIndex,
+              category,
+              label: toolLabel || (Array.isArray(step.tool_calls) && step.tool_calls.length ? step.tool_calls.map((t) => t.name).join(', ') : (step.type || 'step')),
+              durationSec: +deltaSec.toFixed(1),
+              createdAt: step.created_at || '',
+            })
+          }
+        }
+      }
+      prevTs = ts
+    }
+
     stepEntries.push({
       stepIndex,
       category,
@@ -419,6 +500,22 @@ export function inspectSession(sessionId) {
   // Overall cumulative cache hit rate across invocations after turn 1
   const totalInputAllTurns = totalUncachedInput + totalCacheRead
   const avgCacheRate = totalInputAllTurns > 0 ? totalCacheRead / totalInputAllTurns : 0
+  const cost = computeCost(model, totalUncachedInput, totalCacheRead, totalOutputTokens)
+  stepDurations.sort((a, b) => b.durationSec - a.durationSec)
+  const rModelSec = +modelSec.toFixed(1)
+  const rToolSec = +toolSec.toFixed(1)
+  const rOtherSec = +otherSec.toFixed(1)
+  const timing = {
+    totalActiveSec: +(rModelSec + rToolSec + rOtherSec).toFixed(1),
+    modelSec: rModelSec,
+    toolSec: rToolSec,
+    otherSec: rOtherSec,
+    slowestSteps: stepDurations.slice(0, 5),
+  }
+  const errors = {
+    count: errorEntries.length,
+    items: errorEntries.slice(-20).reverse(),
+  }
 
   return {
     id: target.convId,
@@ -439,6 +536,9 @@ export function inspectSession(sessionId) {
       compactionCount,
       cacheDropCount,
     },
+    cost,
+    timing,
+    errors,
     breakdown,
     timeline,
     topToolOutputs,
@@ -459,12 +559,18 @@ export function getOverview(limit = 40) {
   let totalInvocations = 0
   let totalContextSum = 0
   let totalCacheSum = 0
+  let totalEstimatedUsd = 0
+  let totalSavedByCacheUsd = 0
+  let totalErrors = 0
   let heaviest = null
 
   for (const s of sessions) {
     totalInvocations += s.invocations
     totalContextSum += s.latestTotalInput
     totalCacheSum += s.latestCacheRead
+    totalEstimatedUsd += s.estimatedUsd || 0
+    totalSavedByCacheUsd += s.savedByCacheUsd || 0
+    totalErrors += s.errorCount || 0
     if (!heaviest || s.latestTotalInput > heaviest.latestTotalInput) {
       heaviest = s
     }
@@ -484,6 +590,9 @@ export function getOverview(limit = 40) {
       sessionCount: sessions.length,
       totalInvocations,
       avgCacheRate: totalContextSum > 0 ? totalCacheSum / totalContextSum : 0,
+      totalEstimatedUsd: +totalEstimatedUsd.toFixed(4),
+      totalSavedByCacheUsd: +totalSavedByCacheUsd.toFixed(4),
+      totalErrors,
       heaviestSession: heaviest
         ? { id: heaviest.id, title: heaviest.title, tokens: heaviest.latestTotalInput, model: heaviest.model }
         : null,

@@ -104,7 +104,7 @@ export function handleMessage(msg) {
       return ok({
         protocolVersion,
         capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: 'agy-context', version: '0.1.0' },
+        serverInfo: { name: 'agy-context', version: '0.2.0' },
       })
     }
     if (method === 'notifications/initialized' || method === 'notifications/cancelled') {

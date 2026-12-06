@@ -55,6 +55,9 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.45 var(-
   padding: 5px 10px; font: 500 12px var(--sans); cursor: pointer;
 }
 .btn:hover { border-color: var(--accent); }
+.btn.live-on { border-color: rgba(16,185,129,0.55); color: var(--ok); }
+.live-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--fg2); margin-right: 5px; vertical-align: middle; }
+.btn.live-on .live-dot { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
 .wrap { max-width: 1120px; margin: 0 auto; padding: 12px 14px 24px; display: flex; flex-direction: column; gap: 12px; }
 .card { background: var(--bg2); border: 1px solid var(--bd); border-radius: 10px; padding: 12px; }
 .head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
@@ -128,6 +131,7 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.45 var(-
     <button data-view="overview">Overview Dashboard</button>
   </div>
   <select id="sessionSel" class="sel" aria-label="Select session"><option value="">Loading sessions…</option></select>
+  <button id="liveBtn" class="btn" title="Auto-refresh every 5 seconds"><i class="live-dot"></i>Live (5s)</button>
   <button id="refreshBtn" class="btn">Refresh</button>
   <button id="copyBtn" class="btn">Copy Summary</button>
 </header>
@@ -152,6 +156,8 @@ const S = {
   streamFilter: 'all',
   expandedStep: -1,
   searchQuery: '',
+  live: false,
+  liveTimer: null,
 }
 
 const CATS = ['base', 'tools', 'assistant', 'system', 'user']
@@ -159,6 +165,8 @@ const CAT_LABEL = { base: 'Base Prompt & Tools', tools: 'Tool Results', assistan
 const CAT_COLOR = { base: 'var(--c-base)', tools: 'var(--c-tools)', assistant: 'var(--c-assistant)', system: 'var(--c-system)', user: 'var(--c-user)', free: 'var(--c-free)' }
 const fmt = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(Math.round(n || 0)))
 const pct = (r) => ((r || 0) * 100).toFixed(1) + '%'
+const usd = (n) => (n > 0 && n < 0.01 ? '<$0.01' : '$' + (n || 0).toFixed(2))
+const dur = (s) => (s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${(s || 0).toFixed(1)}s`)
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 
 function applyHostContext(ctx) {
@@ -268,19 +276,42 @@ function renderSessionView() {
     ${curTurn.toolCalls?.length ? `<span>Tools: ${esc(curTurn.toolCalls.join(', '))}</span>` : ''}
   </div>` : ''
   const maxTool = Math.max(1, d.topToolOutputs?.[0]?.estTokens || 1)
-  const lowerHtml = S.lowerTab === 'tools'
-    ? (d.topToolOutputs?.length ? d.topToolOutputs.map((t) => `<div class="row">
+  const cost = d.cost || { estimatedUsd: 0, savedByCacheUsd: 0, pricingTier: 'Estimated' }
+  const tm = d.timing || { totalActiveSec: 0, modelSec: 0, toolSec: 0, otherSec: 0, slowestSteps: [] }
+  const errs = d.errors || { count: 0, items: [] }
+  const maxDur = Math.max(0.1, tm.slowestSteps?.[0]?.durationSec || 0.1)
+  let lowerHtml = ''
+  if (S.lowerTab === 'tools') {
+    lowerHtml = d.topToolOutputs?.length ? d.topToolOutputs.map((t) => `<div class="row">
         <div class="row-top"><span><b class="mono">${esc(t.toolName)}</b> <span class="sub">Step #${t.stepIndex}</span></span><span class="mono"><b>~${fmt(t.estTokens)}</b> tok · ${fmt(t.chars)} chars</span></div>
         <div class="mini-bar"><i style="width:${Math.min(100, (t.estTokens / maxTool) * 100).toFixed(1)}%"></i></div>
         <div class="preview">${esc(t.preview)}</div>
-      </div>`).join('') : '<div class="empty">No tool outputs yet</div>')
-    : (d.recentSteps || []).filter((st) => S.streamFilter === 'all' || st.category === S.streamFilter).map((st) => {
+      </div>`).join('') : '<div class="empty">No tool outputs yet</div>'
+  } else if (S.lowerTab === 'timing') {
+    const tTot = Math.max(0.1, tm.totalActiveSec)
+    const mPct = (tm.modelSec / tTot) * 100, tlPct = (tm.toolSec / tTot) * 100, oPct = Math.max(0, 100 - mPct - tlPct)
+    const splitBar = `<div class="row"><div class="row-top"><b>Active Time Split (idle &gt;2m excluded)</b><span class="mono">${dur(tm.totalActiveSec)} total</span></div>
+      <div class="bar-track" style="height:12px"><div class="bar-seg" style="width:${mPct.toFixed(1)}%;background:var(--accent)"></div><div class="bar-seg" style="width:${tlPct.toFixed(1)}%;background:var(--c-tools)"></div><div class="bar-seg" style="width:${oPct.toFixed(1)}%;background:var(--fg2);opacity:.4"></div></div>
+      <div class="legend" style="margin-top:4px"><span class="leg-item"><i class="dot" style="background:var(--accent)"></i>Model <b class="mono">${dur(tm.modelSec)}</b></span><span class="leg-item"><i class="dot" style="background:var(--c-tools)"></i>Tools <b class="mono">${dur(tm.toolSec)}</b></span><span class="leg-item"><i class="dot" style="background:var(--fg2)"></i>Other <b class="mono">${dur(tm.otherSec)}</b></span></div></div>`
+    const slowRows = tm.slowestSteps?.length ? tm.slowestSteps.map((s) => `<div class="row">
+      <div class="row-top"><span><span class="pill" style="color:${CAT_COLOR[s.category] || 'var(--fg2)'}">${esc(s.category)}</span> <b class="mono">${esc(s.label)}</b> <span class="sub">Step #${s.stepIndex}</span></span><span class="mono"><b>${dur(s.durationSec)}</b></span></div>
+      <div class="mini-bar"><i style="width:${Math.min(100, (s.durationSec / maxDur) * 100).toFixed(1)}%;background:var(--accent)"></i></div>
+    </div>`).join('') : '<div class="empty">No slow steps (&ge;0.5s) recorded</div>'
+    lowerHtml = splitBar + slowRows
+  } else if (S.lowerTab === 'errors') {
+    lowerHtml = errs.items?.length ? errs.items.map((er) => `<div class="row">
+      <div class="row-top"><span><span class="pill err">${esc(er.type)}</span> <b class="mono">${esc(er.toolName)}</b> <span class="sub">Step #${er.stepIndex}</span></span><span class="mono sub">${esc((er.createdAt || '').slice(11, 19))}</span></div>
+      <div class="preview expanded" style="color:var(--err)">${esc(er.message)}</div>
+    </div>`).join('') : '<div class="empty">No errors or retries in this session</div>'
+  } else {
+    lowerHtml = (d.recentSteps || []).filter((st) => S.streamFilter === 'all' || st.category === S.streamFilter).map((st) => {
         const exp = S.expandedStep === st.stepIndex
         return `<div class="row clickable" data-step="${st.stepIndex}">
           <div class="row-top"><span><span class="pill" style="color:${CAT_COLOR[st.category] || 'var(--fg2)'}">${st.category}</span> <b>${esc(st.toolName || st.type)}</b> <span class="sub">#${st.stepIndex}</span></span><span class="mono sub">~${fmt(st.estTokens)} tok</span></div>
           <div class="preview ${exp ? 'expanded' : ''}">${esc(st.preview || '(no text preview)')}</div>
         </div>`
       }).join('') || '<div class="empty">No events in this category</div>'
+  }
 
   return `
     <section class="card">
@@ -291,14 +322,17 @@ function renderSessionView() {
           <span class="pill">${esc(d.app)} · ${esc(d.id.slice(0, 8))}</span>
           ${sm.compactionCount ? `<span class="pill warn">✂ Compacted ×${sm.compactionCount}</span>` : ''}
           ${sm.cacheDropCount ? `<span class="pill err">⚠ Cache Drop ×${sm.cacheDropCount}</span>` : ''}
+          ${errs.count ? `<span class="pill err">✕ Errors ×${errs.count}</span>` : ''}
           ${sm.latestTotalInput >= 150000 ? '<span class="pill warn">Consider /compact</span>' : ''}
         </div>
       </div>
       <div class="kpis">
         <div class="kpi"><div class="k">Context Window</div><div class="v">${fmt(sm.latestTotalInput)}</div><div class="d"><span class="pill ${occCls}">${pct(sm.occupancyRate)}</span> / ${fmt(d.contextLimit)}</div></div>
         <div class="kpi"><div class="k">Prompt Cache Hit</div><div class="v">${pct(sm.latestCacheRate)}</div><div class="d"><span class="pill ${cacheCls}">Avg ${pct(sm.avgCacheRate)}</span></div></div>
-        <div class="kpi"><div class="k">Turns / Steps</div><div class="v">${sm.invocations} / ${sm.steps}</div><div class="d">${d.isFullTranscript ? 'Full transcript' : 'Compact transcript'}</div></div>
-        <div class="kpi"><div class="k">Total Output</div><div class="v">${fmt(sm.totalOutputTokens)}</div><div class="d">Cache read ${fmt(sm.latestCacheRead)}</div></div>
+        <div class="kpi"><div class="k">Est. Cost (${esc(cost.pricingTier)})</div><div class="v">${usd(cost.estimatedUsd)}</div><div class="d"><span class="pill ok">Saved ${usd(cost.savedByCacheUsd)}</span></div></div>
+        <div class="kpi"><div class="k">Active Time</div><div class="v">${dur(tm.totalActiveSec)}</div><div class="d">Model ${dur(tm.modelSec)} · Tools ${dur(tm.toolSec)}</div></div>
+        <div class="kpi"><div class="k">Turns / Steps</div><div class="v">${sm.invocations} / ${sm.steps}</div><div class="d">Out ${fmt(sm.totalOutputTokens)} · ${d.isFullTranscript ? 'Full' : 'Compact'}</div></div>
+        <div class="kpi"><div class="k">Errors & Retries</div><div class="v" style="color:${errs.count ? 'var(--err)' : 'var(--ok)'}">${errs.count}</div><div class="d">${errs.count ? 'Click Errors tab to audit' : 'Clean session'}</div></div>
       </div>
     </section>
     <section class="card">
@@ -326,7 +360,9 @@ function renderSessionView() {
     <section class="card">
       <div class="tabs">
         <div class="seg">
-          <button data-ltab="tools" class="${S.lowerTab === 'tools' ? 'active' : ''}">Top Tool Outputs (${d.topToolOutputs?.length || 0})</button>
+          <button data-ltab="tools" class="${S.lowerTab === 'tools' ? 'active' : ''}">Top Tools (${d.topToolOutputs?.length || 0})</button>
+          <button data-ltab="timing" class="${S.lowerTab === 'timing' ? 'active' : ''}">Timing (${tm.slowestSteps?.length || 0})</button>
+          <button data-ltab="errors" class="${S.lowerTab === 'errors' ? 'active' : ''}">Errors (${errs.count})</button>
           <button data-ltab="stream" class="${S.lowerTab === 'stream' ? 'active' : ''}">Event Stream (${d.recentSteps?.length || 0})</button>
         </div>
         ${S.lowerTab === 'stream' ? `<div class="filters">${['all', 'user', 'system', 'assistant', 'tools'].map((f) => `<button class="chip ${S.streamFilter === f ? 'active' : ''}" data-sfilt="${f}">${f === 'all' ? 'All' : f}</button>`).join('')}</div>` : ''}
@@ -371,9 +407,9 @@ function renderOverviewView() {
     const occ = s.contextLimit > 0 ? Math.min(1, s.latestTotalInput / s.contextLimit) : 0
     return `<div class="scard" data-open-sid="${esc(s.id)}">
       <div class="row-top"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title)}</b><span class="pill">${esc(s.model)}</span></div>
-      <div class="row-top sub mono"><span>Context ${fmt(s.latestTotalInput)} (${pct(occ)})</span><span>Cache ${pct(s.cacheRate)}</span></div>
+      <div class="row-top sub mono"><span>Context ${fmt(s.latestTotalInput)} (${pct(occ)})</span><span>Cache ${pct(s.cacheRate)} · ${usd(s.estimatedUsd || 0)}</span></div>
       <div class="mini-bar"><i style="width:${(occ * 100).toFixed(1)}%;background:${occ >= 0.7 ? 'var(--err)' : occ >= 0.4 ? 'var(--warn)' : 'var(--ok)'}"></i></div>
-      <div class="row-top sub"><span>${s.invocations} turns · ${s.steps} steps</span><span>${esc((s.updatedAt || '').slice(5, 16).replace('T', ' '))}</span></div>
+      <div class="row-top sub"><span>${s.invocations} turns · ${s.steps} steps${s.errorCount ? ` · <b style="color:var(--err)">${s.errorCount} err</b>` : ''}</span><span>${esc((s.updatedAt || '').slice(5, 16).replace('T', ' '))}</span></div>
     </div>`
   }).join('') : '<div class="empty">No matching sessions</div>'
 
@@ -381,9 +417,9 @@ function renderOverviewView() {
     <section class="card">
       <div class="head"><div class="title">Cross-Session Overview</div><span class="sub">Last ${t.sessionCount || 0} sessions scanned</span></div>
       <div class="kpis">
-        <div class="kpi"><div class="k">Sessions Scanned</div><div class="v">${t.sessionCount || 0}</div><div class="d">Local brain logs</div></div>
-        <div class="kpi"><div class="k">Total Model Turns</div><div class="v">${t.totalInvocations || 0}</div><div class="d">Across scanned sessions</div></div>
+        <div class="kpi"><div class="k">Sessions Scanned</div><div class="v">${t.sessionCount || 0}</div><div class="d">${t.totalInvocations || 0} model turns</div></div>
         <div class="kpi"><div class="k">Weighted Cache Hit</div><div class="v">${pct(t.avgCacheRate)}</div><div class="d">Cache Read / Total Input</div></div>
+        <div class="kpi"><div class="k">Est. Cost / Saved</div><div class="v">${usd(t.totalEstimatedUsd || 0)}</div><div class="d"><span class="pill ok">Saved ${usd(t.totalSavedByCacheUsd || 0)}</span></div></div>
         <div class="kpi ${t.heaviestSession ? 'clickable' : ''}" ${t.heaviestSession ? `data-open-sid="${esc(t.heaviestSession.id)}"` : ''}>
           <div class="k">Heaviest Session (click)</div>
           <div class="v">${t.heaviestSession ? fmt(t.heaviestSession.tokens) : '-'}</div>
@@ -454,10 +490,19 @@ $('viewSwitch').addEventListener('click', (e) => {
   if (v === 'overview' && !S.overview) { render(); loadOverview() } else render()
 })
 selEl.addEventListener('change', () => { S.sessionId = selEl.value; S.view = 'session'; loadSession(S.sessionId) })
+$('liveBtn').addEventListener('click', () => {
+  S.live = !S.live
+  $('liveBtn').classList.toggle('live-on', S.live)
+  if (S.liveTimer) { clearInterval(S.liveTimer); S.liveTimer = null }
+  if (S.live) {
+    refreshCurrent()
+    S.liveTimer = setInterval(() => { if (!document.hidden) refreshCurrent() }, 5000)
+  }
+})
 $('refreshBtn').addEventListener('click', refreshCurrent)
 $('copyBtn').addEventListener('click', async () => {
   const d = S.session
-  const txt = d ? `[Context Inspector] ${d.title} (${d.model}) | Window ${fmt(d.summary.latestTotalInput)}/${fmt(d.contextLimit)} (${pct(d.summary.occupancyRate)}) | Cache ${pct(d.summary.latestCacheRate)} (avg ${pct(d.summary.avgCacheRate)}) | ${d.summary.invocations} turns` : 'No session data'
+  const txt = d ? `[Context Inspector] ${d.title} (${d.model}) | Window ${fmt(d.summary.latestTotalInput)}/${fmt(d.contextLimit)} (${pct(d.summary.occupancyRate)}) | Cache ${pct(d.summary.latestCacheRate)} (avg ${pct(d.summary.avgCacheRate)}) | Cost ${usd(d.cost?.estimatedUsd || 0)} (saved ${usd(d.cost?.savedByCacheUsd || 0)}) | ${d.summary.invocations} turns · ${d.errors?.count || 0} errors` : 'No session data'
   try { await navigator.clipboard.writeText(txt); $('copyBtn').textContent = 'Copied'; setTimeout(() => ($('copyBtn').textContent = 'Copy Summary'), 1200) } catch {}
 })
 appEl.addEventListener('click', (e) => {
