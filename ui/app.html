@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Context Inspector</title>
+<style>
+:root {
+  --bg: var(--color-background-primary, #0f1117);
+  --bg2: var(--color-background-secondary, #171a23);
+  --bg3: var(--color-background-tertiary, #1f2430);
+  --fg: var(--color-text-primary, #e6e8ef);
+  --fg2: var(--color-text-secondary, #9aa3b2);
+  --bd: var(--color-border-primary, rgba(255,255,255,0.1));
+  --accent: #3b82f6;
+  --ok: #10b981;
+  --warn: #f59e0b;
+  --err: #ef4444;
+  --c-base: #8b5cf6;
+  --c-tools: #f59e0b;
+  --c-assistant: #10b981;
+  --c-system: #06b6d4;
+  --c-user: #3b82f6;
+  --c-free: rgba(148,163,184,0.16);
+  --sans: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  --mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+[data-theme="light"] {
+  --bg: var(--color-background-primary, #f8fafc);
+  --bg2: var(--color-background-secondary, #ffffff);
+  --bg3: var(--color-background-tertiary, #f1f5f9);
+  --fg: var(--color-text-primary, #0f172a);
+  --fg2: var(--color-text-secondary, #64748b);
+  --bd: var(--color-border-primary, rgba(15,23,42,0.1));
+  --c-free: rgba(148,163,184,0.22);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.45 var(--sans); }
+.topbar {
+  position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 8px;
+  align-items: center; padding: 10px 14px; background: var(--bg2); border-bottom: 1px solid var(--bd);
+}
+.seg { display: inline-flex; background: var(--bg3); border: 1px solid var(--bd); border-radius: 7px; padding: 2px; gap: 2px; }
+.seg button {
+  border: 0; background: transparent; color: var(--fg2); padding: 4px 10px; border-radius: 5px;
+  font: 600 12px var(--sans); cursor: pointer;
+}
+.seg button.active { background: var(--bg2); color: var(--fg); box-shadow: 0 1px 2px rgba(0,0,0,0.18); }
+.sel {
+  flex: 1 1 180px; min-width: 140px; max-width: 420px; background: var(--bg3); color: var(--fg);
+  border: 1px solid var(--bd); border-radius: 7px; padding: 5px 8px; font: 12px var(--sans);
+}
+.btn {
+  background: var(--bg3); color: var(--fg); border: 1px solid var(--bd); border-radius: 7px;
+  padding: 5px 10px; font: 500 12px var(--sans); cursor: pointer;
+}
+.btn:hover { border-color: var(--accent); }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 12px 14px 24px; display: flex; flex-direction: column; gap: 12px; }
+.card { background: var(--bg2); border: 1px solid var(--bd); border-radius: 10px; padding: 12px; }
+.head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.title { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+.sub { color: var(--fg2); font-size: 12px; }
+.pill {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px;
+  font: 600 11px var(--mono); background: var(--bg3); border: 1px solid var(--bd); color: var(--fg2);
+}
+.pill.ok { color: var(--ok); border-color: rgba(16,185,129,0.35); }
+.pill.warn { color: var(--warn); border-color: rgba(245,158,11,0.4); }
+.pill.err { color: var(--err); border-color: rgba(239,68,68,0.4); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px; }
+.kpi { background: var(--bg3); border: 1px solid var(--bd); border-radius: 8px; padding: 9px 10px; }
+.kpi .k { font-size: 11px; color: var(--fg2); }
+.kpi .v { font: 700 18px/1.2 var(--mono); margin-top: 3px; }
+.kpi .d { font-size: 11px; color: var(--fg2); margin-top: 2px; }
+.kpi.clickable { cursor: pointer; }
+.kpi.clickable:hover { border-color: var(--accent); }
+.bar-track {
+  display: flex; height: 18px; width: 100%; border-radius: 6px; overflow: hidden;
+  background: var(--c-free); border: 1px solid var(--bd);
+}
+.bar-seg { height: 100%; transition: width .2s ease; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 8px; font-size: 11px; color: var(--fg2); }
+.leg-item { display: inline-flex; align-items: center; gap: 5px; }
+.dot { width: 8px; height: 8px; border-radius: 2px; display: inline-block; flex: 0 0 auto; }
+.svg-box { width: 100%; overflow-x: auto; }
+.svg-box svg { display: block; width: 100%; height: auto; }
+.detail-strip {
+  margin-top: 8px; padding: 8px 10px; border-radius: 7px; background: var(--bg3);
+  border: 1px solid var(--bd); font: 11.5px/1.5 var(--mono); display: flex; flex-wrap: wrap; gap: 8px 14px;
+}
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.filters { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip {
+  border: 1px solid var(--bd); background: var(--bg3); color: var(--fg2); border-radius: 999px;
+  padding: 3px 9px; font-size: 11px; cursor: pointer;
+}
+.chip.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.list { display: flex; flex-direction: column; gap: 6px; max-height: 360px; overflow-y: auto; }
+.row {
+  background: var(--bg3); border: 1px solid var(--bd); border-radius: 7px; padding: 7px 10px;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.row.clickable { cursor: pointer; }
+.row.clickable:hover { border-color: var(--accent); }
+.row-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.mono { font-family: var(--mono); }
+.preview { color: var(--fg2); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.preview.expanded { white-space: pre-wrap; word-break: break-word; color: var(--fg); }
+.mini-bar { height: 4px; border-radius: 2px; background: var(--c-free); overflow: hidden; }
+.mini-bar > i { display: block; height: 100%; background: var(--c-tools); }
+.search {
+  width: 100%; background: var(--bg3); color: var(--fg); border: 1px solid var(--bd);
+  border-radius: 7px; padding: 6px 10px; font: 12px var(--sans); margin-bottom: 8px;
+}
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+.scard {
+  background: var(--bg3); border: 1px solid var(--bd); border-radius: 8px; padding: 10px;
+  cursor: pointer; display: flex; flex-direction: column; gap: 6px;
+}
+.scard:hover { border-color: var(--accent); }
+.empty { text-align: center; color: var(--fg2); padding: 36px 12px; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="seg" id="viewSwitch">
+    <button data-view="session" class="active">Session Context</button>
+    <button data-view="overview">Overview Dashboard</button>
+  </div>
+  <select id="sessionSel" class="sel" aria-label="Select session"><option value="">Loading sessions…</option></select>
+  <button id="refreshBtn" class="btn">Refresh</button>
+  <button id="copyBtn" class="btn">Copy Summary</button>
+</header>
+<main id="app" class="wrap"><div class="empty">Connecting to Antigravity context service…</div></main>
+<script>
+const $ = (id) => document.getElementById(id)
+const appEl = $('app')
+const selEl = $('sessionSel')
+let rpcId = 1
+const pending = new Map()
+
+const S = {
+  view: 'session',
+  sessionId: '',
+  sessions: [],
+  session: null,
+  overview: null,
+  compMode: 'current',
+  tlMode: 'cache',
+  selectedTurn: -1,
+  lowerTab: 'tools',
+  streamFilter: 'all',
+  expandedStep: -1,
+  searchQuery: '',
+}
+
+const CATS = ['base', 'tools', 'assistant', 'system', 'user']
+const CAT_LABEL = { base: 'Base Prompt & Tools', tools: 'Tool Results', assistant: 'Assistant', system: 'System / Hooks', user: 'User Messages', free: 'Free Window' }
+const CAT_COLOR = { base: 'var(--c-base)', tools: 'var(--c-tools)', assistant: 'var(--c-assistant)', system: 'var(--c-system)', user: 'var(--c-user)', free: 'var(--c-free)' }
+const fmt = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(Math.round(n || 0)))
+const pct = (r) => ((r || 0) * 100).toFixed(1) + '%'
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+
+function applyHostContext(ctx) {
+  if (!ctx) return
+  if (ctx.theme) document.documentElement.dataset.theme = ctx.theme === 'light' ? 'light' : 'dark'
+  const vars = ctx.styles?.variables
+  if (vars && typeof vars === 'object') {
+    for (const [k, v] of Object.entries(vars)) document.documentElement.style.setProperty(k, String(v))
+  }
+}
+
+function post(msg) { window.parent.postMessage(msg, '*') }
+function rpc(method, params) {
+  const id = rpcId++
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject })
+    post({ jsonrpc: '2.0', id, method, params })
+  })
+}
+async function callTool(name, args = {}) {
+  const res = await rpc('tools/call', { name, arguments: args })
+  return res?.structuredContent || res
+}
+function notifySize() {
+  const h = Math.max(320, document.documentElement.scrollHeight)
+  post({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height: h } })
+}
+
+window.addEventListener('message', (ev) => {
+  const m = ev.data
+  if (!m || m.jsonrpc !== '2.0') return
+  if (m.id != null && pending.has(m.id)) {
+    const p = pending.get(m.id)
+    pending.delete(m.id)
+    if (m.error) p.reject(new Error(m.error.message || 'RPC error'))
+    else p.resolve(m.result)
+    return
+  }
+  if (m.method === 'ui/notifications/host-context-changed') applyHostContext(m.params)
+  if (m.method === 'ui/notifications/tool-result') {
+    const sid = m.params?.structuredContent?.sessionId
+    if (sid) { S.sessionId = sid; S.view = 'session'; loadSession(sid) }
+  }
+})
+
+function renderTimelineSvg(tl) {
+  if (!tl.length) return '<div class="empty">No model invocations yet</div>'
+  const W = Math.max(520, tl.length * 26 + 44), H = 156, padL = 38, padB = 22, padT = 18
+  const maxVal = Math.max(1000, ...tl.map((t) => t.totalInput))
+  const bw = Math.max(8, Math.min(20, (W - padL - 12) / tl.length - 4))
+  const stepX = (W - padL - 12) / tl.length
+  const yScale = (v) => (v / maxVal) * (H - padT - padB)
+  const bars = tl.map((t, idx) => {
+    const x = padL + idx * stepX + (stepX - bw) / 2
+    const sel = idx === S.selectedTurn
+    let segs = ''
+    let curY = H - padB
+    if (S.tlMode === 'cache') {
+      const hC = yScale(t.cacheReadTokens), hU = yScale(t.inputTokens)
+      segs += `<rect x="${x}" y="${curY - hC}" width="${bw}" height="${hC}" fill="#10b981" rx="1"/>`
+      curY -= hC
+      segs += `<rect x="${x}" y="${curY - hU}" width="${bw}" height="${hU}" fill="#3b82f6" rx="1"/>`
+      curY -= hU
+    } else {
+      for (const k of CATS) {
+        const h = yScale(t.breakdown?.[k] || 0)
+        if (h > 0.3) { segs += `<rect x="${x}" y="${curY - h}" width="${bw}" height="${h}" fill="${CAT_COLOR[k]}"/>`; curY -= h }
+      }
+    }
+    const mark = t.compacted ? `<text x="${x + bw / 2}" y="${Math.max(12, curY - 4)}" text-anchor="middle" font-size="11" fill="#f59e0b">✂</text>`
+      : t.cacheDrop ? `<text x="${x + bw / 2}" y="${Math.max(12, curY - 4)}" text-anchor="middle" font-size="11" fill="#ef4444">⚠</text>` : ''
+    const ring = sel ? `<rect x="${x - 2}" y="${padT - 2}" width="${bw + 4}" height="${H - padT - padB + 4}" fill="none" stroke="var(--fg)" stroke-width="1.2" rx="3"/>` : ''
+    const lbl = (idx === 0 || idx === tl.length - 1 || (idx + 1) % 5 === 0) ? `<text x="${x + bw / 2}" y="${H - 6}" text-anchor="middle" font-size="10" fill="var(--fg2)">#${t.turn}</text>` : ''
+    return `<g data-turn="${idx}" style="cursor:pointer">${ring}${segs}${mark}${lbl}</g>`
+  }).join('')
+  const grid = [0, 0.5, 1].map((r) => {
+    const y = H - padB - r * (H - padT - padB)
+    return `<line x1="${padL}" y1="${y}" x2="${W - 8}" y2="${y}" stroke="var(--bd)" stroke-dasharray="2 3"/><text x="${padL - 4}" y="${y + 3}" text-anchor="end" font-size="9.5" fill="var(--fg2)">${fmt(maxVal * r)}</text>`
+  }).join('')
+  return `<div class="svg-box"><svg viewBox="0 0 ${W} ${H}">${grid}${bars}</svg></div>`
+}
+
+function renderSessionView() {
+  const d = S.session
+  if (!d) return '<div class="empty">No local session transcripts found</div>'
+  const sm = d.summary, tl = d.timeline || []
+  if (S.selectedTurn < 0 || S.selectedTurn >= tl.length) S.selectedTurn = tl.length - 1
+  const curTurn = tl[S.selectedTurn]
+  const occCls = sm.occupancyRate >= 0.75 ? 'err' : sm.occupancyRate >= 0.45 ? 'warn' : 'ok'
+  const cacheCls = sm.latestCacheRate >= 0.7 ? 'ok' : sm.latestCacheRate >= 0.35 ? 'warn' : 'err'
+  const denom = S.compMode === 'limit' ? Math.max(d.contextLimit, sm.latestTotalInput, 1) : Math.max(sm.latestTotalInput, 1)
+  const segKeys = S.compMode === 'limit' ? [...CATS, 'free'] : CATS
+  const vals = { ...d.breakdown, free: Math.max(0, d.contextLimit - sm.latestTotalInput) }
+  const barHtml = segKeys.map((k) => {
+    const w = (vals[k] / denom) * 100
+    return w > 0.15 ? `<div class="bar-seg" style="width:${w.toFixed(2)}%;background:${CAT_COLOR[k]}" title="${CAT_LABEL[k]}: ${fmt(vals[k])} (${w.toFixed(1)}%)"></div>` : ''
+  }).join('')
+  const legHtml = segKeys.map((k) => `<span class="leg-item"><i class="dot" style="background:${CAT_COLOR[k]}"></i>${CAT_LABEL[k]} <b class="mono">${fmt(vals[k])}</b> (${((vals[k] / denom) * 100).toFixed(1)}%)</span>`).join('')
+  const turnStrip = curTurn ? `<div class="detail-strip">
+    <span>Turn <b>#${curTurn.turn}</b> (Step ${curTurn.stepIndex})</span>
+    <span>Total Input <b>${fmt(curTurn.totalInput)}</b></span>
+    <span>Cache Read <b style="color:var(--ok)">${fmt(curTurn.cacheReadTokens)}</b> (${pct(curTurn.cacheRate)})</span>
+    <span>Uncached <b style="color:var(--accent)">${fmt(curTurn.inputTokens)}</b></span>
+    <span>Output <b>${fmt(curTurn.outputTokens)}</b></span>
+    ${curTurn.compacted ? '<span class="pill warn">✂ Compacted</span>' : ''}
+    ${curTurn.cacheDrop ? '<span class="pill err">⚠ Cache Drop</span>' : ''}
+    ${curTurn.toolCalls?.length ? `<span>Tools: ${esc(curTurn.toolCalls.join(', '))}</span>` : ''}
+  </div>` : ''
+  const maxTool = Math.max(1, d.topToolOutputs?.[0]?.estTokens || 1)
+  const lowerHtml = S.lowerTab === 'tools'
+    ? (d.topToolOutputs?.length ? d.topToolOutputs.map((t) => `<div class="row">
+        <div class="row-top"><span><b class="mono">${esc(t.toolName)}</b> <span class="sub">Step #${t.stepIndex}</span></span><span class="mono"><b>~${fmt(t.estTokens)}</b> tok · ${fmt(t.chars)} chars</span></div>
+        <div class="mini-bar"><i style="width:${Math.min(100, (t.estTokens / maxTool) * 100).toFixed(1)}%"></i></div>
+        <div class="preview">${esc(t.preview)}</div>
+      </div>`).join('') : '<div class="empty">No tool outputs yet</div>')
+    : (d.recentSteps || []).filter((st) => S.streamFilter === 'all' || st.category === S.streamFilter).map((st) => {
+        const exp = S.expandedStep === st.stepIndex
+        return `<div class="row clickable" data-step="${st.stepIndex}">
+          <div class="row-top"><span><span class="pill" style="color:${CAT_COLOR[st.category] || 'var(--fg2)'}">${st.category}</span> <b>${esc(st.toolName || st.type)}</b> <span class="sub">#${st.stepIndex}</span></span><span class="mono sub">~${fmt(st.estTokens)} tok</span></div>
+          <div class="preview ${exp ? 'expanded' : ''}">${esc(st.preview || '(no text preview)')}</div>
+        </div>`
+      }).join('') || '<div class="empty">No events in this category</div>'
+
+  return `
+    <section class="card">
+      <div class="head">
+        <div class="title">${esc(d.title)}</div>
+        <div class="filters">
+          <span class="pill">${esc(d.model)}</span>
+          <span class="pill">${esc(d.app)} · ${esc(d.id.slice(0, 8))}</span>
+          ${sm.compactionCount ? `<span class="pill warn">✂ Compacted ×${sm.compactionCount}</span>` : ''}
+          ${sm.cacheDropCount ? `<span class="pill err">⚠ Cache Drop ×${sm.cacheDropCount}</span>` : ''}
+          ${sm.latestTotalInput >= 150000 ? '<span class="pill warn">Consider /compact</span>' : ''}
+        </div>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><div class="k">Context Window</div><div class="v">${fmt(sm.latestTotalInput)}</div><div class="d"><span class="pill ${occCls}">${pct(sm.occupancyRate)}</span> / ${fmt(d.contextLimit)}</div></div>
+        <div class="kpi"><div class="k">Prompt Cache Hit</div><div class="v">${pct(sm.latestCacheRate)}</div><div class="d"><span class="pill ${cacheCls}">Avg ${pct(sm.avgCacheRate)}</span></div></div>
+        <div class="kpi"><div class="k">Turns / Steps</div><div class="v">${sm.invocations} / ${sm.steps}</div><div class="d">${d.isFullTranscript ? 'Full transcript' : 'Compact transcript'}</div></div>
+        <div class="kpi"><div class="k">Total Output</div><div class="v">${fmt(sm.totalOutputTokens)}</div><div class="d">Cache read ${fmt(sm.latestCacheRead)}</div></div>
+      </div>
+    </section>
+    <section class="card">
+      <div class="head">
+        <div class="title">Context Composition</div>
+        <div class="seg">
+          <button data-comp="current" class="${S.compMode === 'current' ? 'active' : ''}">Current Context</button>
+          <button data-comp="limit" class="${S.compMode === 'limit' ? 'active' : ''}">Context Limit</button>
+        </div>
+      </div>
+      <div class="bar-track">${barHtml}</div>
+      <div class="legend">${legHtml}</div>
+    </section>
+    <section class="card">
+      <div class="head">
+        <div class="title">Turn-by-Turn Evolution <span class="sub">(click a bar to inspect)</span></div>
+        <div class="seg">
+          <button data-tl="cache" class="${S.tlMode === 'cache' ? 'active' : ''}">Cache View</button>
+          <button data-tl="composition" class="${S.tlMode === 'composition' ? 'active' : ''}">Composition View</button>
+        </div>
+      </div>
+      ${renderTimelineSvg(tl)}
+      ${turnStrip}
+    </section>
+    <section class="card">
+      <div class="tabs">
+        <div class="seg">
+          <button data-ltab="tools" class="${S.lowerTab === 'tools' ? 'active' : ''}">Top Tool Outputs (${d.topToolOutputs?.length || 0})</button>
+          <button data-ltab="stream" class="${S.lowerTab === 'stream' ? 'active' : ''}">Event Stream (${d.recentSteps?.length || 0})</button>
+        </div>
+        ${S.lowerTab === 'stream' ? `<div class="filters">${['all', 'user', 'system', 'assistant', 'tools'].map((f) => `<button class="chip ${S.streamFilter === f ? 'active' : ''}" data-sfilt="${f}">${f === 'all' ? 'All' : f}</button>`).join('')}</div>` : ''}
+      </div>
+      <div class="list">${lowerHtml}</div>
+    </section>`
+}
+function renderDailySvg(daily) {
+  if (!daily?.length) return '<div class="empty">No activity in the last 7 days</div>'
+  const W = 560, H = 132, padL = 40, padB = 22, padT = 16
+  const maxCtx = Math.max(1000, ...daily.map((d) => d.totalContext || 0))
+  const stepX = (W - padL - 12) / daily.length
+  const bw = Math.min(34, stepX * 0.52)
+  const yScale = (v) => (v / maxCtx) * (H - padT - padB)
+  const grid = [0, 0.5, 1].map((r) => {
+    const y = H - padB - r * (H - padT - padB)
+    return `<line x1="${padL}" y1="${y}" x2="${W - 8}" y2="${y}" stroke="var(--bd)" stroke-dasharray="2 3"/><text x="${padL - 4}" y="${y + 3}" text-anchor="end" font-size="9.5" fill="var(--fg2)">${fmt(maxCtx * r)}</text>`
+  }).join('')
+  const bars = daily.map((d, i) => {
+    const x = padL + i * stepX + (stepX - bw) / 2
+    const hTot = yScale(d.totalContext || 0)
+    const hCache = yScale(Math.min(d.cacheRead || 0, d.totalContext || 0))
+    const yTot = H - padB - hTot
+    const yCache = H - padB - hCache
+    return `<g>
+      <rect x="${x}" y="${yTot}" width="${bw}" height="${hTot}" fill="#3b82f6" rx="2" opacity="0.85"/>
+      <rect x="${x}" y="${yCache}" width="${bw}" height="${hCache}" fill="#10b981" rx="2"/>
+      ${d.sessions ? `<text x="${x + bw / 2}" y="${Math.max(11, yTot - 4)}" text-anchor="middle" font-size="9.5" fill="var(--fg2)">${d.sessions}s</text>` : ''}
+      <text x="${x + bw / 2}" y="${H - 6}" text-anchor="middle" font-size="9.5" fill="var(--fg2)">${d.date.slice(5)}</text>
+    </g>`
+  }).join('')
+  return `<div class="svg-box"><svg viewBox="0 0 ${W} ${H}">${grid}${bars}</svg></div>`
+}
+
+function renderOverviewView() {
+  const ov = S.overview
+  if (!ov) return '<div class="empty">Loading cross-session overview…</div>'
+  const t = ov.totals || {}
+  const q = S.searchQuery.trim().toLowerCase()
+  const filtered = (ov.sessions || []).filter((s) => !q || (s.title + ' ' + s.model + ' ' + s.id).toLowerCase().includes(q))
+  const cards = filtered.length ? filtered.map((s) => {
+    const occ = s.contextLimit > 0 ? Math.min(1, s.latestTotalInput / s.contextLimit) : 0
+    return `<div class="scard" data-open-sid="${esc(s.id)}">
+      <div class="row-top"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title)}</b><span class="pill">${esc(s.model)}</span></div>
+      <div class="row-top sub mono"><span>Context ${fmt(s.latestTotalInput)} (${pct(occ)})</span><span>Cache ${pct(s.cacheRate)}</span></div>
+      <div class="mini-bar"><i style="width:${(occ * 100).toFixed(1)}%;background:${occ >= 0.7 ? 'var(--err)' : occ >= 0.4 ? 'var(--warn)' : 'var(--ok)'}"></i></div>
+      <div class="row-top sub"><span>${s.invocations} turns · ${s.steps} steps</span><span>${esc((s.updatedAt || '').slice(5, 16).replace('T', ' '))}</span></div>
+    </div>`
+  }).join('') : '<div class="empty">No matching sessions</div>'
+
+  return `
+    <section class="card">
+      <div class="head"><div class="title">Cross-Session Overview</div><span class="sub">Last ${t.sessionCount || 0} sessions scanned</span></div>
+      <div class="kpis">
+        <div class="kpi"><div class="k">Sessions Scanned</div><div class="v">${t.sessionCount || 0}</div><div class="d">Local brain logs</div></div>
+        <div class="kpi"><div class="k">Total Model Turns</div><div class="v">${t.totalInvocations || 0}</div><div class="d">Across scanned sessions</div></div>
+        <div class="kpi"><div class="k">Weighted Cache Hit</div><div class="v">${pct(t.avgCacheRate)}</div><div class="d">Cache Read / Total Input</div></div>
+        <div class="kpi ${t.heaviestSession ? 'clickable' : ''}" ${t.heaviestSession ? `data-open-sid="${esc(t.heaviestSession.id)}"` : ''}>
+          <div class="k">Heaviest Session (click)</div>
+          <div class="v">${t.heaviestSession ? fmt(t.heaviestSession.tokens) : '-'}</div>
+          <div class="d">${t.heaviestSession ? esc(t.heaviestSession.title.slice(0, 18)) : 'None'}</div>
+        </div>
+      </div>
+    </section>
+    <section class="card">
+      <div class="head"><div class="title">7-Day Context & Cache Trend</div><span class="sub"><i class="dot" style="background:#10b981"></i> Cache Read · <i class="dot" style="background:#3b82f6"></i> Total Context</span></div>
+      ${renderDailySvg(ov.daily)}
+    </section>
+    <section class="card">
+      <div class="head"><div class="title">Sessions (${filtered.length})</div><span class="sub">Click a card to inspect</span></div>
+      <input id="searchBox" class="search" type="search" placeholder="Search by title, model, or session ID…" value="${esc(S.searchQuery)}" />
+      <div class="cards">${cards}</div>
+    </section>`
+}
+
+function syncSessionSelect() {
+  if (!S.sessions.length) {
+    selEl.innerHTML = S.session ? `<option value="${esc(S.session.id)}">${esc(S.session.title)}</option>` : '<option value="">No sessions available</option>'
+    return
+  }
+  selEl.innerHTML = S.sessions.map((s) => `<option value="${esc(s.id)}" ${s.id === S.sessionId ? 'selected' : ''}>${esc(s.title)} (${fmt(s.latestTotalInput)} · ${pct(s.cacheRate)})</option>`).join('')
+}
+
+function render() {
+  for (const b of $('viewSwitch').querySelectorAll('button')) b.classList.toggle('active', b.dataset.view === S.view)
+  appEl.innerHTML = S.view === 'overview' ? renderOverviewView() : renderSessionView()
+  const sb = $('searchBox')
+  if (sb && S.view === 'overview' && document.activeElement !== sb && S.searchQuery) {
+    sb.focus(); sb.setSelectionRange(sb.value.length, sb.value.length)
+  }
+  requestAnimationFrame(notifySize)
+}
+
+async function loadSession(sid) {
+  try {
+    const res = await callTool('context_inspect_session', sid ? { sessionId: sid } : {})
+    S.session = res?.session || null
+    if (S.session) S.sessionId = S.session.id
+    S.selectedTurn = -1
+    syncSessionSelect()
+    render()
+  } catch (e) { appEl.innerHTML = `<div class="empty">Failed to load session: ${esc(e.message)}</div>` }
+}
+
+async function loadOverview() {
+  try {
+    const res = await callTool('context_overview', { limit: 40 })
+    S.overview = res?.overview || null
+    if (S.overview?.sessions?.length) { S.sessions = S.overview.sessions; syncSessionSelect() }
+    render()
+  } catch (e) { appEl.innerHTML = `<div class="empty">Failed to load overview: ${esc(e.message)}</div>` }
+}
+
+async function refreshCurrent() {
+  if (S.view === 'overview') return loadOverview()
+  const listRes = await callTool('context_list_sessions', { limit: 30 }).catch(() => null)
+  if (listRes?.sessions) S.sessions = listRes.sessions
+  return loadSession(S.sessionId)
+}
+
+$('viewSwitch').addEventListener('click', (e) => {
+  const v = e.target.closest('button')?.dataset.view
+  if (!v || v === S.view) return
+  S.view = v
+  if (v === 'overview' && !S.overview) { render(); loadOverview() } else render()
+})
+selEl.addEventListener('change', () => { S.sessionId = selEl.value; S.view = 'session'; loadSession(S.sessionId) })
+$('refreshBtn').addEventListener('click', refreshCurrent)
+$('copyBtn').addEventListener('click', async () => {
+  const d = S.session
+  const txt = d ? `[Context Inspector] ${d.title} (${d.model}) | Window ${fmt(d.summary.latestTotalInput)}/${fmt(d.contextLimit)} (${pct(d.summary.occupancyRate)}) | Cache ${pct(d.summary.latestCacheRate)} (avg ${pct(d.summary.avgCacheRate)}) | ${d.summary.invocations} turns` : 'No session data'
+  try { await navigator.clipboard.writeText(txt); $('copyBtn').textContent = 'Copied'; setTimeout(() => ($('copyBtn').textContent = 'Copy Summary'), 1200) } catch {}
+})
+appEl.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-comp],[data-tl],[data-turn],[data-ltab],[data-sfilt],[data-step],[data-open-sid]')
+  if (!el) return
+  if (el.dataset.comp) { S.compMode = el.dataset.comp; return render() }
+  if (el.dataset.tl) { S.tlMode = el.dataset.tl; return render() }
+  if (el.dataset.turn != null) { S.selectedTurn = Number(el.dataset.turn); return render() }
+  if (el.dataset.ltab) { S.lowerTab = el.dataset.ltab; return render() }
+  if (el.dataset.sfilt) { S.streamFilter = el.dataset.sfilt; return render() }
+  if (el.dataset.step != null) { const n = Number(el.dataset.step); S.expandedStep = S.expandedStep === n ? -1 : n; return render() }
+  if (el.dataset.openSid) { S.sessionId = el.dataset.openSid; S.view = 'session'; loadSession(S.sessionId) }
+})
+appEl.addEventListener('input', (e) => {
+  if (e.target.id === 'searchBox') { S.searchQuery = e.target.value; render() }
+})
+
+async function boot() {
+  try {
+    const init = await rpc('ui/initialize', {
+      appInfo: { name: 'agy-context-inspector', version: '0.2.0' },
+      appCapabilities: {},
+      protocolVersion: '2026-01-26',
+    })
+    applyHostContext(init?.hostContext)
+    post({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} })
+    const listRes = await callTool('context_list_sessions', { limit: 30 }).catch(() => null)
+    if (listRes?.sessions) S.sessions = listRes.sessions
+    await loadSession(S.sessionId)
+  } catch (e) {
+    appEl.innerHTML = `<div class="empty">Initialization failed: ${esc(e.message)}</div>`
+  }
+}
+boot()
+</script>
+</body>
+</html>
