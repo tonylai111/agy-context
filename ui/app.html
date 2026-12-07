@@ -168,6 +168,7 @@ const S = {
   searchQuery: '',
   live: false,
   liveTimer: null,
+  lastListAt: 0,
 }
 
 const CATS = ['base', 'tools', 'assistant', 'system', 'user']
@@ -178,6 +179,14 @@ const pct = (r) => ((r || 0) * 100).toFixed(1) + '%'
 const usd = (n) => (n > 0 && n < 0.01 ? '<$0.01' : '$' + (n || 0).toFixed(2))
 const dur = (s) => (s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${(s || 0).toFixed(1)}s`)
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+const sessionTs = (s) => s?.lastActiveMs || Date.parse(s?.updatedAt || '') || s?.mtimeMs || 0
+const fmtTs = (v) => {
+  const ms = typeof v === 'number' ? v : Date.parse(v || '')
+  if (!Number.isFinite(ms) || ms <= 0) return ''
+  const d = new Date(ms)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
 
 function applyHostContext(ctx) {
   if (!ctx) return
@@ -228,6 +237,7 @@ window.addEventListener('message', (ev) => {
   if (m.method === 'ui/notifications/host-context-changed') applyHostContext(m.params)
   if (m.method === 'ui/notifications/tool-result') {
     const sid = m.params?.structuredContent?.sessionId
+    refreshSessionList(true)
     if (sid) { S.sessionId = sid; S.view = 'session'; loadSession(sid) }
   }
 })
@@ -451,7 +461,7 @@ function renderOverviewView() {
       <div class="row-top"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title)}</b><span class="pill">${esc(s.model)}</span></div>
       <div class="row-top sub mono"><span>Context ${fmt(s.latestTotalInput)} (${pct(occ)})</span><span>Cache ${pct(s.cacheRate)} · ${usd(s.estimatedUsd || 0)}</span></div>
       <div class="mini-bar"><i style="width:${(occ * 100).toFixed(1)}%;background:${occ >= 0.7 ? 'var(--err)' : occ >= 0.4 ? 'var(--warn)' : 'var(--ok)'}"></i></div>
-      <div class="row-top sub"><span>${s.invocations} turns · ${s.steps} steps${s.errorCount ? ` · <b style="color:var(--err)">${s.errorCount} err</b>` : ''}</span><span>${esc((s.updatedAt || '').slice(5, 16).replace('T', ' '))}</span></div>
+      <div class="row-top sub"><span>${s.invocations} turns · ${s.steps} steps${s.errorCount ? ` · <b style="color:var(--err)">${s.errorCount} err</b>` : ''}</span><span>${esc(fmtTs(sessionTs(s)))}</span></div>
     </div>`
   }).join('') : '<div class="empty">No matching sessions</div>'
 
@@ -485,7 +495,30 @@ function syncSessionSelect() {
     selEl.innerHTML = S.session ? `<option value="${esc(S.session.id)}">${esc(S.session.title)}</option>` : '<option value="">No sessions available</option>'
     return
   }
-  selEl.innerHTML = S.sessions.map((s) => `<option value="${esc(s.id)}" ${s.id === S.sessionId ? 'selected' : ''}>${esc(s.title)} (${fmt(s.latestTotalInput)} · ${pct(s.cacheRate)})</option>`).join('')
+  const sorted = [...S.sessions].sort((a, b) => sessionTs(b) - sessionTs(a))
+  S.sessions = sorted
+  selEl.innerHTML = sorted.map((s) => {
+    const ts = fmtTs(sessionTs(s))
+    return `<option value="${esc(s.id)}" ${s.id === S.sessionId ? 'selected' : ''}>${esc(s.title)} (${fmt(s.latestTotalInput)} · ${pct(s.cacheRate)}${ts ? ' · ' + ts : ''})</option>`
+  }).join('')
+}
+
+let listRefreshPromise = null
+async function refreshSessionList(force = false) {
+  const now = Date.now()
+  if (!force && now - S.lastListAt < 3000) return
+  if (listRefreshPromise) return listRefreshPromise
+  listRefreshPromise = callTool('context_list_sessions', { limit: 30 })
+    .then((listRes) => {
+      if (listRes?.sessions) {
+        S.sessions = listRes.sessions
+        S.lastListAt = Date.now()
+        syncSessionSelect()
+      }
+    })
+    .catch(() => null)
+    .finally(() => { listRefreshPromise = null })
+  return listRefreshPromise
 }
 
 function render() {
@@ -523,8 +556,7 @@ async function loadOverview() {
 
 async function refreshCurrent() {
   if (S.view === 'overview') return loadOverview()
-  const listRes = await callTool('context_list_sessions', { limit: 30 }).catch(() => null)
-  if (listRes?.sessions) S.sessions = listRes.sessions
+  await refreshSessionList(true)
   return loadSession(S.sessionId)
 }
 
@@ -535,6 +567,10 @@ $('viewSwitch').addEventListener('click', (e) => {
   if (v === 'overview' && !S.overview) { render(); loadOverview() } else render()
 })
 selEl.addEventListener('change', () => { S.sessionId = selEl.value; S.view = 'session'; loadSession(S.sessionId) })
+selEl.addEventListener('focus', () => refreshSessionList(false))
+selEl.addEventListener('mousedown', () => refreshSessionList(false))
+window.addEventListener('focus', () => refreshSessionList(false))
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshSessionList(false) })
 $('liveBtn').addEventListener('click', () => {
   S.live = !S.live
   $('liveBtn').classList.toggle('live-on', S.live)
@@ -582,8 +618,7 @@ async function boot() {
     })
     applyHostContext(init?.hostContext)
     post({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} })
-    const listRes = await callTool('context_list_sessions', { limit: 30 }).catch(() => null)
-    if (listRes?.sessions) S.sessions = listRes.sessions
+    await refreshSessionList(true)
     await loadSession(S.sessionId)
   } catch (e) {
     appEl.innerHTML = `<div class="empty">Initialization failed: ${esc(e.message)}</div>`

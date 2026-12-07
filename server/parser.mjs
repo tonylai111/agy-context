@@ -159,6 +159,8 @@ function quickPeekSessionMeta(filePath, convId, appName, mtimeMs, sizeBytes) {
   if (totalSteps === 0) return null
   const cacheRate = latestTotalInput > 0 ? latestCacheRead / latestTotalInput : 0
   const cost = computeCost(model, sumUncached, sumCacheRead, sumOutput)
+  const parsedUpdated = updatedAt ? Date.parse(updatedAt) : NaN
+  const lastActiveMs = Number.isFinite(parsedUpdated) ? parsedUpdated : mtimeMs
 
   return {
     id: convId,
@@ -176,6 +178,7 @@ function quickPeekSessionMeta(filePath, convId, appName, mtimeMs, sizeBytes) {
     errorCount,
     startedAt,
     updatedAt,
+    lastActiveMs,
     mtimeMs,
     sizeBytes,
   }
@@ -218,12 +221,13 @@ export function listSessions(limit = 30) {
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
   const sessions = []
   const maxScan = Math.min(candidates.length, Math.max(limit * 2, 50))
-  for (let i = 0; i < maxScan && sessions.length < limit; i++) {
+  for (let i = 0; i < maxScan; i++) {
     const c = candidates[i]
     const meta = quickPeekSessionMeta(c.filePath, c.convId, c.appName, c.mtimeMs, c.sizeBytes)
     if (meta) sessions.push(meta)
   }
-  return sessions
+  sessions.sort((a, b) => (b.lastActiveMs || b.mtimeMs) - (a.lastActiveMs || a.mtimeMs))
+  return sessions.slice(0, limit)
 }
 
 export function findSessionFile(sessionId) {

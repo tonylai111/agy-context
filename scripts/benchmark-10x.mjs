@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { evaluateGuard } from '../hooks/context-guard.mjs'
 import { evaluateReadGuard } from '../hooks/read-guard.mjs'
 import { searchSessionHistory } from '../server/history-search.mjs'
-import { inspectSession, getOverview } from '../server/parser.mjs'
+import { inspectSession, getOverview, listSessions } from '../server/parser.mjs'
 import { handleMessage } from '../server/mcp-server.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -137,24 +137,40 @@ function testParserAndHistoryRecall() {
       { step_index: 4, type: 'PLANNER_RESPONSE', model: 'gemini-2.5-pro', input_tokens: 6_000, cache_read_tokens: 32_000, output_tokens: 200, content: 'Warm cache turn', created_at: new Date(t0 + 10 * 60_000 + 9000).toISOString() },
     ]
     writeFileSync(join(logsDir, 'transcript_full.jsonl'), steps.map((s) => JSON.stringify(s)).join('\n') + '\n')
+
+    // Second older session written later (newer filesystem mtime, older updatedAt) to verify true recency sort
+    const olderId = 'test-conv-older'
+    const olderLogs = join(dir, olderId, '.system_generated', 'logs')
+    mkdirSync(olderLogs, { recursive: true })
+    const olderSteps = [
+      { step_index: 0, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '<USER_REQUEST>Older conversation</USER_REQUEST>', created_at: new Date(t0 - 3600_000).toISOString() },
+      { step_index: 1, type: 'PLANNER_RESPONSE', model: 'gemini-2.5-pro', input_tokens: 12_000, cache_read_tokens: 8_000, output_tokens: 100, content: 'Done', created_at: new Date(t0 - 3500_000).toISOString() },
+    ]
+    writeFileSync(join(olderLogs, 'transcript_full.jsonl'), olderSteps.map((s) => JSON.stringify(s)).join('\n') + '\n')
     process.env.ANTIGRAVITY_BRAIN_DIRS = dir
+
+    const listed = listSessions(10)
+    assert.equal(listed.length, 2)
+    assert.equal(listed[0].id, convId, 'listSessions must sort most recently active conversation first')
+    assert.ok(listed[0].lastActiveMs > listed[1].lastActiveMs, 'lastActiveMs must be strictly descending')
 
     const session = inspectSession(convId)
     const overview = getOverview(10)
     assert.ok(session, 'inspectSession should parse fixture')
-    assert.ok(overview.sessions.length >= 1, 'getOverview should return fixture session')
+    assert.ok(overview.sessions.length >= 2, 'getOverview should return fixture sessions')
 
-    // Execute real UI renderSessionView() and renderOverviewView() to catch ReferenceError bugs
+    // Execute real UI renderSessionView(), renderOverviewView(), and syncSessionSelect()
     const html = readFileSync(join(ROOT, 'ui', 'app.html'), 'utf8')
     const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/\nboot\(\)\s*\n?$/, '\n')
-    const noopEl = () => ({ innerHTML: '', value: '', addEventListener() {}, querySelectorAll: () => [], classList: { toggle() {} }, style: { setProperty() {} } })
+    const elems = {}
+    const getEl = (id) => (elems[id] ||= { innerHTML: '', value: '', addEventListener() {}, querySelectorAll: () => [], classList: { toggle() {} }, style: { setProperty() {} } })
     const renderCheck = new Function(
       'window', 'document', 'navigator', 'requestAnimationFrame', 'sessionData', 'overviewData',
-      `${scriptBody}\nS.session = sessionData; S.overview = overviewData;\nreturn { sHtml: renderSessionView(), oHtml: renderOverviewView() };`
+      `${scriptBody}\nS.session = sessionData; S.overview = overviewData; S.sessions = [...overviewData.sessions].reverse(); syncSessionSelect();\nreturn { sHtml: renderSessionView(), oHtml: renderOverviewView(), selectHtml: selEl.innerHTML };`
     )
     const rendered = renderCheck(
       { parent: { postMessage() {} }, addEventListener() {} },
-      { getElementById: noopEl, documentElement: { dataset: {}, style: { setProperty() {} }, scrollHeight: 500 }, hidden: false },
+      { getElementById: getEl, addEventListener() {}, documentElement: { dataset: {}, style: { setProperty() {} }, scrollHeight: 500 }, hidden: false },
       { clipboard: { writeText: async () => {} } },
       () => {},
       session,
@@ -163,6 +179,8 @@ function testParserAndHistoryRecall() {
     assert.ok(rendered.sHtml.includes('Context Composition'), 'renderSessionView must render cleanly')
     assert.ok(rendered.oHtml.includes('Cross-Session Overview'), 'renderOverviewView must render cleanly')
     assert.equal(rendered.oHtml.includes('Copy /compact'), false, 'renderOverviewView must not contain session healthBanner')
+    assert.ok(rendered.selectHtml.indexOf(convId) < rendered.selectHtml.indexOf(olderId), 'session dropdown must sort most recent first')
+    assert.match(rendered.selectHtml, /\d{2}-\d{2} \d{2}:\d{2}\)<\/option>/, 'session dropdown options must include MM-DD HH:MM timestamp')
     const sumBreakdown = Object.values(session.breakdown).reduce((a, b) => a + b, 0)
     assert.equal(sumBreakdown, session.summary.latestTotalInput, 'breakdown conservation invariant')
     for (const tr of session.timeline) {
